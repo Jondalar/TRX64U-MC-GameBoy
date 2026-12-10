@@ -28,6 +28,7 @@ Severity: **S1** blocks the walk or leads to a wrong core, **S2** costs hours or
 | A15 | S2 | `.github/workflows/pipeline.yml:46,65,91,132,160`, `matrix.yml:34,73,84,162`; `ci/ghrel.py:19,74`; `ci/lane.sh` (vivado) | The pipeline runs only on GitHub. On a Gitea 1.27 that reads `.github/workflows/` (here: one org runner, label `builder`): every job but `vivado_local` asks for `ubuntu-latest` and waits forever; releases and bitstream entries upload to the fixed `https://uploads.github.com/` (only the API base follows `GITHUB_API_URL`); `environment: vivado` approval does not exist; the Vivado lane takes no lock, so a runner shared with other projects cannot bound concurrent Vivado runs. No guide names a non-GitHub host. (Met while trying an internal Gitea; this repository then went to GitHub.) |
 | A16 | S4 | `.github/workflows/vivado-sweep.yml:3-13`, `fork.md` | The sweep runs every hour (`cron: '17 * * * *'`) in every copy and fork; without `EPH_APP_ID` its job is skipped, but each hour lists a run. The reason and the remedy (disable the workflow in the Actions tab) are only in the workflow's comment, not in `fork.md`'s first-run steps. A copy (no fork) has its schedules on from the first push. |
 | A17 | S3 | `README.md:42-53`, `docs/upstream/updates.md:3-12`, `tools/check_ownership.py` | Updates are taken by merging upstream's release tags `v<x.y.z>`, but upstream has none (`git ls-remote --tags` lists no `v*`; only `bit-example-*` and `example-*`). A fork cannot follow the guide yet, and `check_ownership.py` in fork mode compares nothing ("no upstream release tag (v*) is merged into HEAD ... not listed") until a first `v*` exists. |
+| A18 | S4 | `.github/workflows/*.yml` (`actions/checkout@11bd719…` v4.2.2, `actions/cache@5a3ec84…` v4.2.3) | Every run of a fresh copy carries the annotation "Node.js 20 is deprecated ... being forced to run on Node.js 24" for the pinned actions (run 48637301453). The pins want a bump upstream. |
 
 ## Where the walk stands (2026-12-10)
 
@@ -36,6 +37,6 @@ Severity: **S1** blocks the walk or leads to a wrong core, **S2** costs hours or
 | clone | done (`ba7af86`), then pushed as the public copy `Jondalar/TRX64U-MC-GameBoy`, `upstream` = CoreExample |
 | `new_core.py` | done for `gameboy` (GBOY) and `gba` (GBAD); `cores` fixed by hand, the five documents written by hand (A9) |
 | lint | `ci/lint.sh tree`, `core:example`, `core:gameboy`, `core:gba`: green on macOS |
-| app, `.cor`, emulator round | on GitHub's runners (the Mac cannot, A14) |
+| app, `.cor`, emulator round | run 48637301453 (`9ad969f`): lint 3x green, app of both cores green (1,364,788 bytes), core lanes red at `fetch` as `fork.md` says (no entry `gameboy-baf1921ab4562d8a`); emulator not reached |
 | Vivado | the shared builder's pull pipeline, row to be added by the MultiCore session |
 | not tested | the GitHub-fork behaviour (`fork.md` §2: Actions off in a new fork, fork pull requests, "Sync fork") |
