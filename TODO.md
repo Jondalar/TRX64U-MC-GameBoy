@@ -5,8 +5,8 @@ One line per item; details in the specs and the history below.
 | # | Item | State |
 |---|---|---|
 | 0 | Example path end to end with both cores as `new_core.py` made them: GitHub pipeline, builder row, pre-release `.cor`, board | in work |
-| 0.1 | Builder row in `trx64mc-builder` for this repository (the MultiCore session adds it) | open |
-| 0.2 | CoreExample audit findings to upstream ([docs/coreexample-audit.md](docs/coreexample-audit.md)) | sent A1-A14 to MultiCore |
+| 0.1 | Builder row in `trx64mc-builder` for this repository (the MultiCore session adds it) | done 2026-12-10; host `builder` set |
+| 0.2 | CoreExample audit findings to upstream ([docs/coreexample-audit.md](docs/coreexample-audit.md)) | A1-A16 fixed upstream in v0.1.1/v0.1.2 (to verify); A17, A18 open |
 | 1 | `gameboy`: Game Bub vendored + generated, machine on an ideal memory (spec S1, S2, S6) | open |
 | 2 | `gameboy`: cartridge in DDR2, mappers, picture, sound, input, saves, clock (S3-S10) | open |
 | 3 | `gameboy`: savestates (S11) | open |
@@ -22,3 +22,5 @@ not a fork: an owner cannot fork his own repository).
 
 - 2026-12-10: repository started as a copy of CoreExample `ba7af86`; `new_core.py` for `gameboy` (GBOY) and `gba` (GBAD); decisions of the
   specs taken with Alex; source Game Bub; audit of CoreExample started.
+- 2026-12-10: first run (host `none`) red at `fetch` as expected; upstream added Vivado host `builder` (D17) and this repository's row;
+  merged CoreExample `v0.1.2`, host `builder`, approvers = Alex's account.

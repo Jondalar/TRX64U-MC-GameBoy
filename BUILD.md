@@ -5,10 +5,11 @@ The two cores are `gameboy` and `gba` (`trx64.toml` `[fork] cores`). Every comma
 ## In the pipeline
 
 Every push runs lint, the app, the `.cor` and the emulator round on GitHub's runners
-([docs/upstream/pipeline.md](docs/upstream/pipeline.md)). The Vivado host is `none` (`trx64.toml`): GitHub never runs Vivado. The
-bitstream entries are to come from the shared builder of TRX64U MultiCore (`trx64mc-builder`), which polls a repository's runs and
-publishes the missing entries as releases; this repository's row there is not set up yet ([TODO.md](TODO.md)). Until then a push is
-red in the core lanes at `fetch`, as `docs/upstream/fork.md` "The first run" says.
+([docs/upstream/pipeline.md](docs/upstream/pipeline.md)). The Vivado host is `builder` (`trx64.toml`): GitHub never runs Vivado. A
+run whose cores have no bitstream entry uploads its work order and waits at the environment `bitstreams`; the builder of TRX64U
+MultiCore, which has a row for this repository, polls the open runs every 5 minutes, builds the missing entries, publishes them as
+releases `bit-<core>-<key>` here and lets the run go on ([docs/upstream/pipeline.md](docs/upstream/pipeline.md), "Vivado host
+`builder`"). It trusts a push of the account in `[vivado] approvers`; anything else waits for the approval of the environment `vivado`.
 
 ## On your machine
 
