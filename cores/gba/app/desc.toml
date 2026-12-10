@@ -1,0 +1,54 @@
+# The description of the example core (record 6 of its .cor, compiled by the SDK's tools/descrec.py): its identity, the library that is its
+# code, the picture, Freeze, the menu. The registers are named as "block.property" of gateware.toml. `bin/menusim --desc app/desc.toml` of the
+# SDK shows the menu on the Mac.
+toml_a = "gateware.toml"
+
+[core]
+id = "GBAD"
+name = "Game Boy Advance"
+title = "Game Boy Advance"
+short_title = "GBA"
+folder = "gba"
+store = "Game Boy Advance Settings"
+min_contract = 1
+reset_ms = 20
+hooks = "example"             # the code of the core is the library example (lib/example.cc): it exports the core hooks
+caps = []                     # no drive, no cartridge, no medium of the core's own: the machine runs from power-up
+
+# 352 x 200 shown 3 x 3 (1056 x 600), centred on 1920 x 1080; the buffers are the reset values of FB_BASE / FB_STRIDE (blocks/ddt/ddt_regs.v)
+[video]
+w = 352
+h = 200
+scale = 3
+x0 = 432
+y0 = 240
+fb_base = "video.fb_base.reset"
+fb_stride = "video.fb_stride.reset"
+nbuf = 4
+reg_latest = "video.fb_latest"
+reg_seq = "video.frame_seq"
+reg_fb_base = "video.fb_base"
+reg_fb_stride = "video.fb_stride"
+
+[freeze]
+reg_status = "machine.status"
+mask = 0x02
+timeout_ms = 200
+
+# ---- the one page of the core: the test picture (CTRL b3:2, cores/example/rtl/example_video.v); it changes at once
+[[core_setting]]
+key = "Test picture"
+group = "video"
+values = ["Colour bars", "Grid", "Gradient", "Checkerboard"]
+when = "live"
+reg_bind = { reg = "machine.ctrl", shift = 2, mask = 3 }
+
+# ---- tasks
+[[task]]
+label = "Save picture to file"
+op = "example.save"
+
+[[task]]
+label = "Reset"
+op = "machine.cold_reset"
+closes_menu = true

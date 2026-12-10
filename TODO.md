@@ -1,0 +1,24 @@
+# TODO
+
+One line per item; details in the specs and the history below.
+
+| # | Item | State |
+|---|---|---|
+| 0 | Example path end to end with both cores as `new_core.py` made them: GitHub pipeline, builder row, pre-release `.cor`, board | in work |
+| 0.1 | Builder row in `trx64mc-builder` for this repository (the MultiCore session adds it) | open |
+| 0.2 | CoreExample audit findings to upstream ([docs/coreexample-audit.md](docs/coreexample-audit.md)) | sent A1-A14 to MultiCore |
+| 1 | `gameboy`: Game Bub vendored + generated, machine on an ideal memory (spec S1, S2, S6) | open |
+| 2 | `gameboy`: cartridge in DDR2, mappers, picture, sound, input, saves, clock (S3-S10) | open |
+| 3 | `gameboy`: savestates (S11) | open |
+| 4 | `gameboy`: board session (S12) | open |
+| 5 | `gba`: fit gate G1 | open |
+| 6 | `gba`: the rest per spec, only after G1 is go | open |
+
+Not built by decision (Alex, 2026-12-10): Super Game Boy, mappers other than MBC1/2/3/5, rewind, cheats, link cable; for `gba` also
+savestates, 2x resolution, shaders, sensors. Untested by decision: the GitHub-fork behaviour of CoreExample (this repository is a copy,
+not a fork: an owner cannot fork his own repository).
+
+## History
+
+- 2026-12-10: repository started as a copy of CoreExample `ba7af86`; `new_core.py` for `gameboy` (GBOY) and `gba` (GBAD); decisions of the
+  specs taken with Alex; source Game Bub; audit of CoreExample started.

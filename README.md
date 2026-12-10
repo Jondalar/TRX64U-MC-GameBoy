@@ -1,84 +1,40 @@
-# TRX64U-MC-CoreExample
+# TRX64U-MC-GameBoy
 
-The repository you fork to build a core of your own for TRX64U MultiCore on the C64 Ultimate and the Ultimate 64 Elite II (XC7A50T).
+Two cores for TRX64U MultiCore on the C64 Ultimate and the Ultimate 64 Elite II (XC7A50T):
 
-It holds one working core, `cores/example`: a test picture on HDMI and on the A/V port, its own menu app with one page that picks the
-picture, network and file access on the USB stick and the SD card, and the way back to the host menu. Around it: the MultiCore host
-files a core is built from (`blocks/`), the SDK by pin (`sdk.pin`), the pipeline (`.github/workflows/`, `ci/`), the local build, the
-templates of a self-hosted and of a rented Vivado runner, the release of the `.cor` into your own GitHub releases, the registry
-publish step (off), and two skills for Claude Code (`.claude/skills/`).
+| Core | Folder | ID register | Plays |
+|---|---|---|---|
+| Game Boy | `cores/gameboy/` | `GBOY` | Game Boy and Game Boy Color cartridge files (`.gb`, `.gbc`); the machine picks its mode from the cartridge header |
+| Game Boy Advance | `cores/gba/` | `GBAD` | Game Boy Advance cartridge files (`.gba`); needs the user's own BIOS file |
 
-Every core of TRX64U MultiCore from 0.4.x is a large core: one full bitstream of the FPGA with the host's top and your machine,
-started by the host menu and returning to it ([ADR-0065 of MultiCore](https://github.com/Jondalar/TRX64U-MultiCore/blob/main/docs/adr/0065-large-cores-only-from-0-4.md)).
+**State:** both cores are still the copy of the example core that `tools/new_core.py` made (a test picture). The machines are the
+next step: [docs/specs/gameboy.md](docs/specs/gameboy.md), [docs/specs/gba.md](docs/specs/gba.md), [TODO.md](TODO.md).
 
-## Fork it and make it your core
+This repository is also the first outside walk of
+[Jondalar/TRX64U-MC-CoreExample](https://github.com/Jondalar/TRX64U-MC-CoreExample): what its guides and tools miss is written down in
+[docs/coreexample-audit.md](docs/coreexample-audit.md).
 
-1. Fork this repository on GitHub (keep the name or not).
-2. `python3 tools/new_core.py mycore --name "My Core"`: copies `cores/example` to `cores/mycore`, renames it, writes `trx64.toml`
-   (`cores = ["mycore"]`) and renders `README.md`, `BUILD.md`, `CONTRIBUTING.md`, `PROVENANCE.md` and `LICENSING.md` for your core.
-3. Commit and push. The pipeline lints, builds the app, and packs `mycore.cor` with the bitstream of the key of your gateware.
-   A new fork has no Vivado (`trx64.toml` `[vivado] host = "none"`), so the first run is red with the message that the bitstream of
-   your key is missing: build it once on your machine and publish it (`tools/build_local.sh mycore --publish`,
-   [docs/upstream/build-local.md](docs/upstream/build-local.md)),
-   or give the pipeline a Vivado ([docs/upstream/runner-local.md](docs/upstream/runner-local.md),
-   [docs/upstream/runner-ephemeral.md](docs/upstream/runner-ephemeral.md)).
-4. A push to `main` publishes the pre-release `mycore-<sha8>` with `mycore.cor`, `manifest.json`, `registry-entry.json` and
-   `SHA256SUMS` in your releases.
+No ROM, BIOS or cartridge image is in this repository or in a `.cor` it publishes.
 
-The settings of the fork on GitHub (Actions, the environment `vivado`): [docs/upstream/fork.md](docs/upstream/fork.md).
+## Get it
+
+The pipeline publishes `<core>.cor` as the pre-release `<core>-<sha8>` of every push to `main`
+([releases](https://github.com/Jondalar/TRX64U-MC-GameBoy/releases)). Copy it to `cores/` on the USB stick or the SD card and start it
+from the MultiCore host menu. `manifest.json` and `SHA256SUMS` beside it give its SHA-256.
 
 ## Build
 
-On a Linux x86-64 machine with your own `vivado-env` image (Vivado 2024.1 is not redistributable:
-[docs/upstream/runner-local.md](docs/upstream/runner-local.md#the-vivado-env-image)):
+[BUILD.md](BUILD.md).
 
-```
-tools/build_local.sh mycore
-```
+## Contribute
 
-builds the bitstream, the app and `mycore.cor`, and prints WNS, the `.cor`'s size and SHA-256. Details:
-[docs/upstream/build-local.md](docs/upstream/build-local.md).
+[CONTRIBUTING.md](CONTRIBUTING.md).
 
-## Take upstream's updates
+## Based on
 
-```
-git remote add upstream https://github.com/Jondalar/TRX64U-MC-CoreExample.git
-git fetch upstream --tags
-git merge v<x.y.z>
-```
-
-Upstream changes only its own paths, your fork only its own ([ci/upstream.toml](ci/upstream.toml)), so the merge has no conflict: it
-moves `sdk.pin`, `blocks/`, `ci/`, `tools/`, `.github/workflows/`, `docs/upstream/`, the skills and `cores/example/`, and none of
-`trx64.toml`, `cores/<your core>/` or your documents. `python3 tools/check_ownership.py` lists what your fork changed of upstream's
-paths and every override whose upstream file moved. Details: [docs/upstream/updates.md](docs/upstream/updates.md).
-
-## Publish
-
-The pipeline's pre-release is your core's delivery ([docs/upstream/releases.md](docs/upstream/releases.md)). The registry step of
-TRX64U MultiCore is written and switched off (`trx64.toml` `[registry] publish = false`): the registry repository does not exist yet
-([docs/upstream/registry.md](docs/upstream/registry.md)).
-
-## The guides
-
-| Guide | What it covers |
-|---|---|
-| [docs/upstream/fork.md](docs/upstream/fork.md) | start a fork: `new_core.py`, the GitHub settings, the first run |
-| [docs/upstream/layout.md](docs/upstream/layout.md) | the tree, who owns which path, `trx64.toml`, blocks and overrides |
-| [docs/upstream/build-local.md](docs/upstream/build-local.md) | bitstream, app and `.cor` on your machine |
-| [docs/upstream/pipeline.md](docs/upstream/pipeline.md) | the pipeline's lanes and steps, what each Vivado host does |
-| [docs/upstream/runner-local.md](docs/upstream/runner-local.md) | Vivado host `local`: a self-hosted runner with your `vivado-env` image |
-| [docs/upstream/runner-ephemeral.md](docs/upstream/runner-ephemeral.md) | Vivado host `ephemeral`: a rented server per run |
-| [docs/upstream/updates.md](docs/upstream/updates.md) | taking upstream's releases; the SDK pin |
-| [docs/upstream/releases.md](docs/upstream/releases.md) | the pre-release, its manifest, the cleanup |
-| [docs/upstream/registry.md](docs/upstream/registry.md) | the registry publish step (off) |
-| [docs/upstream/example-core.md](docs/upstream/example-core.md) | how the example core works, gateware and app |
-| [docs/upstream/upkeep.md](docs/upstream/upkeep.md) | how upstream itself follows TRX64U MultiCore |
-
-## Claude Code
-
-`.claude/skills/multicore-core/` is the skill for building a core with this repository: the large core, the blocks and overrides, the
-app on the SDK, the pipeline, the releases. `.claude/skills/c64u-gateware/` is the C64U gateware skill of TRX64U MultiCore (Artix-7,
-the board, proven RTL and Vivado practice). A fork inherits both with every merge.
+A copy (not a GitHub fork) of [Jondalar/TRX64U-MC-CoreExample](https://github.com/Jondalar/TRX64U-MC-CoreExample). Its guides are in
+[docs/upstream/](docs/upstream/); this repository takes its updates by merging its release tags
+([docs/upstream/updates.md](docs/upstream/updates.md)).
 
 ## Licence
 

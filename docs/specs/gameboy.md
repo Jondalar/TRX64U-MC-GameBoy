@@ -1,0 +1,73 @@
+# Spec: Game Boy and Game Boy Color core (`cores/gameboy/`)
+
+**Status:** decided with Alex 2026-12-10, nothing of the machine built. `cores/gameboy/` is still the example core's copy.
+**Replaces:** TRX64U MultiCore T173 (`docs/specs/T173-gameboy-core.md` there, PROPOSED 2026-11-05). T173 planned a DFX core in `pb_l2`
+and the MiSTer machine; both are void: from 0.4.x every core is a large core (MultiCore ADR-0065, `docs/upstream/multicore/adr-0065-large-cores-only.md`),
+and the source is Game Bub. T173's measurements of the Game Boy itself (memories, clocks, cartridge header) still hold and are not repeated here.
+**Order:** the example path first (TODO.md, step 0), then this core, then `gba`.
+
+## 1. The machine and its source
+
+One core plays Game Boy (DMG) and Game Boy Color (CGB) cartridge files; the machine picks DMG or CGB mode from the header byte `$0143`.
+
+Source: [Game Bub](https://github.com/elipsitz/gamebub), read at `db5a26e9` (2026-12-08), FPGA sources in Chisel under `fpga/src/main/scala/gameboy/`
+(CPU, PPU, APU, timer, serial, DMA, `cart/emu/` mappers MBC1, MBC2, MBC3, MBC5, MBC7). Licence of `fpga/`: CERN-OHL-S-2.0 (README "License");
+`fpga/framework/LICENSE` grants CERN-OHL-W-2.0 to a core that uses the Game Bub framework unmodified through its documented interfaces.
+Game Bub runs on an XC7A100T; its size on the XC7A50T beside the host is not measured.
+
+Read so far, nothing else: `BootRom.scala` maps an externally stored boot ROM at `0x0000-0x00FF` and, in CGB mode, `0x0200-0x08FF` while
+mapped (the original's map). Not read yet: the clocking (`Clocker.scala`), the cartridge interface and its latency tolerance, the picture
+and audio outputs, the generated Verilog's size.
+
+## 2. Decisions (Alex, 2026-12-10)
+
+| # | Decision |
+|---|---|
+| D1 | One core for Game Boy and Game Boy Color, switched by the cartridge header |
+| D2 | Mappers: MBC1, MBC2, MBC3 with its clock, MBC5. No other mapper (Alex: "I want to play cartridge ROMs, not exotic hardware") |
+| D3 | Super Game Boy: later, not in v1 |
+| D4 | Large core (ADR-0065); T173's DFX question is void |
+| D5 | Colour Game Boy colours: a menu setting "corrected" (default) / "raw"; the correction computed (DSP), not a 96 KiB table |
+| D6 | Black-and-white games: a menu setting "grey" (default) / "green" |
+| D7 | Boot: the SameBoy boot ROMs (MIT) built in, with their animation by default; a menu setting for fast boot; the user's original boot ROM file in the core folder's `roms/` replaces it when present |
+| D8 | Input: a USB gamepad first (the SDK's pad map, default map in the menu record, "Map buttons" in the menu); fallback: joystick in either port = D-pad + A, Space = B, F3 = Select, F1 = Start |
+| D9 | Savestates in v1, as the last step; dropped only by a decision with Alex. Rewind, cheats, link cable: later |
+| D10 | Benches may use dmg-acid2, cgb-acid2 and Mooneye (licence checked per program, licence file beside it); Blargg's tests only by hand on the board |
+| D11 | MBC3 clock keeps running while the C64U is off: the app reads the wall clock (`api->sys->wall_time`, SDK `api.md` 4.1.11); without a valid clock it stays frozen and the menu says so |
+| D12 | Provenance as in MultiCore: every source and licence named in `PROVENANCE.md` and a `NOTICE`; on objection the code goes |
+
+## 3. Parts
+
+- **P1 Source and provenance:** Game Bub vendored pristine with checksums, the Chisel-to-Verilog generation, `NOTICE`.
+- **P2 The machine runs:** CPU, timer, interrupts, DMA/HDMA, CGB double speed, DMG and CGB mode.
+- **P3 Fit:** LUT, block RAM, DSP and timing on the XC7A50T beside the host, from Vivado's reports.
+- **P4 Cartridge:** ROM (to 8 MiB) and cartridge RAM (to 128 KiB) in the DDR2 behind caches; header registers; the four mappers.
+- **P5 Boot ROM:** SameBoy built in, the original optional.
+- **P6 Picture:** 160 x 144 into the frame buffer, the two colour settings.
+- **P7 Sound:** four channels to `audio_l`/`audio_r`.
+- **P8 Input:** USB pad and the fallback.
+- **P9 Saves and clock:** battery RAM and the MBC3 clock written to the core folder's `saves/`, the clock across power-off.
+- **P10 Savestates.**
+
+## 4. Scenarios
+
+Test programs are ours or the ones D10 admits; commercial games are hand steps with Alex's files.
+
+| # | Part | Scenario | Control |
+|---|---|---|---|
+| S1 | P1 | the vendored tree equals the upstream commit (checksums); `NOTICE` and `PROVENANCE.md` name CERN-OHL-S-2.0 and the commit; the generated Verilog is what the generator makes | one changed byte of a vendored file turns lint red |
+| S2 | P2 | our CPU/timer/interrupt test program and Mooneye's accepted set run to their pass signature in DMG and CGB mode (single and double speed) | one opcode patched to a wrong flag ends in the fail signature |
+| S3 | P3 | the core's bitstream routes with WNS >= 0; LUT, tiles and DSP read from `utilization.rpt` | none beyond the report: red when a number is over |
+| S4 | P4 | ROM and cartridge RAM through the DDR2 model with its latency give the same WRAM/VRAM/cartridge RAM dumps as an ideal memory; the held share of clocks is reported | a cache that serves a stale line changes a dump |
+| S5 | P4 | a generated ROM with each bank holding its number, MBC1/2/3/5 headers: every bank switch order reads the right number; size edges wrap as the header says | the header's type byte changed makes the read-back mismatch |
+| S6 | P5 | with the SameBoy boot ROM the machine reaches `$0100` with the DMG (`A=$01`) and CGB (`A=$11`) post-boot registers and writes `$FF50` | the boot ROM with one byte changed does not reach `$0100` in the same time |
+| S7 | P6 | dmg-acid2 and cgb-acid2 frame buffer hashes equal the reference images' hashes; both colour settings change the CGB hash, both palettes the DMG hash | red and blue swapped changes the hash |
+| S8 | P7 | each channel in turn shows its frequency at the audio port, the muted ones silence | all channels off must be silent after a non-silent run |
+| S9 | P8 | pad map and fallback give the eight button bits with the select lines; no stuck button | two keys swapped fails |
+| S10 | P9 | the app writes `saves/<name>.sav` after a change and only then; a restart starts with that RAM; the MBC3 clock advances by the time off | without the save file the RAM is empty and the test says so |
+| S11 | P10 | a savestate taken and restored gives the same WRAM/VRAM/registers dump | a restore with one register changed differs |
+| S12 | all | Alex's cartridge files (a DMG game, a CGB game, an MBC3 game with clock, an MBC5 game with battery) play on the board: picture, sound, buttons, a save across a restart; Blargg's tests by hand | hand step, with a photo |
+
+## 5. Later (not in v1, by decision)
+
+Super Game Boy (D3); mappers other than MBC1/2/3/5 (D2); rewind, cheats, link cable (D9).
