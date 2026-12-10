@@ -1,3 +1,5 @@
+> **Background, not the guide of a fork.** This is MultiCore's maintainer text, copied unchanged below this note: its file names (`coreapp/cores/<name>.cc`, `host/layers.txt`, `cores/<id>/mono/`, `tools/check_large_copies.py`) and its DFX sections describe MultiCore's tree, which a fork does not have. Build a core with [../core-guide.md](../core-guide.md); read this copy for what the host brings (section 4) and what can be taken over (section 6).
+
 # Building your own core
 
 **From 0.4.x only large cores** ([ADR-0065](../adr/0065-large-cores-only-from-0-4.md), discussion #233, Alex 2026-12-04): the host drops

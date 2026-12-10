@@ -29,7 +29,7 @@ DEFAULTS = {
         "publish_refs": ["main"],         # branches whose pushes publish a pre-release (v* tags always do)
     },
     "vivado": {
-        "host": "none",                   # none | local | ephemeral (D8)
+        "host": "none",                   # none | local | ephemeral (D8) | builder (D17: the maintainer's builder, by its row of this repository)
         "runner_label": "trx64-vivado",   # local: the one label of the self-hosted runner
         "image": "vivado-env:2024.1",     # local and ephemeral: the image that holds Vivado
         "approvers": [],                  # GitHub numeric user ids whose own pushes start Vivado without the approval
@@ -162,8 +162,8 @@ def load(strict=False):
     for sec in have:
         if sec not in DEFAULTS:
             errs.append("[%s]: unknown section" % sec)
-    if out["vivado"]["host"] not in ("none", "local", "ephemeral"):
-        errs.append("vivado.host: %r is none of none, local, ephemeral" % out["vivado"]["host"])
+    if out["vivado"]["host"] not in ("none", "local", "ephemeral", "builder"):
+        errs.append("vivado.host: %r is none of none, local, ephemeral, builder" % out["vivado"]["host"])
     if out["registry"]["state"] not in ("maintained", "experimental", "orphaned"):
         errs.append("registry.state: %r is none of maintained, experimental, orphaned" % out["registry"]["state"])
     for c in out["fork"]["cores"]:

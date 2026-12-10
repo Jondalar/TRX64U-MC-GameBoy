@@ -7,9 +7,11 @@ run-name: "matrix @${{ github.event.pull_request.head.sha || github.sha }}"
 # the emulator round. Called by pipeline.yml, which makes the pre-release.
 #
 # Vivado (D8, trx64.toml [vivado] host): none = never here; local = the job vivado_local on the fork's self-hosted runner (runners/local/);
-# ephemeral = hz_start, hz_vivado on a rented server (ci/ephemeral/). Either only for a push or a dispatch, after the approval of the
-# environment `vivado` unless the actor is one of [vivado] approvers; a pull request is always `none` (no foreign code on the fork's
-# machines). The images are those of ci/images.env, by digest (ci/check_workflows.py compares).
+# ephemeral = hz_start, hz_vivado on a rented server (ci/ephemeral/); builder (D17) = the maintainer's builder: the dispatch job uploads the
+# work order, the job bitstreams waits at the environment `bitstreams` until the builder has published the entries (docs/upstream/pipeline.md).
+# Each only for a push or a dispatch, after the approval of the environment `vivado` unless the actor is one of [vivado] approvers (builder:
+# a push only); a pull request is always `none` (no foreign code on the fork's machines or the builder). The images are those of
+# ci/images.env, by digest (ci/check_workflows.py compares).
 permissions:
   contents: read
 
@@ -44,6 +46,7 @@ jobs:
       vivado_label: ${{ steps.d.outputs.vivado_label }}
       vivado_timeout: ${{ steps.d.outputs.vivado_timeout }}
       trusted: ${{ steps.d.outputs.trusted }}
+      work_order: ${{ steps.d.outputs.work_order }}
       publish: ${{ steps.d.outputs.publish }}
       registry: ${{ steps.d.outputs.registry }}
       eph_types: ${{ steps.d.outputs.eph_types }}
@@ -63,8 +66,17 @@ jobs:
           GITHUB_TOKEN: ${{ github.token }}
         run: |
           set -eu
-          python3 -I ci/dispatch.py > "$RUNNER_TEMP/dispatch.out"
+          WORK_ORDER_OUT="$RUNNER_TEMP/work-order.json" python3 -I ci/dispatch.py > "$RUNNER_TEMP/dispatch.out"
           cat "$RUNNER_TEMP/dispatch.out" | tee -a "$GITHUB_OUTPUT"
+      # Vivado host builder (D17): what the maintainer's builder reads (its poll; the format of ci/dispatch.py, the missing keys only)
+      - name: The work order of the builder
+        if: ${{ steps.d.outputs.work_order == 'true' }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02   # v4.6.2
+        with:
+          name: work-order
+          path: ${{ runner.temp }}/work-order.json
+          retention-days: 3
+          if-no-files-found: error
 
   approve:
     name: Approve Vivado (environment vivado)
@@ -295,6 +307,25 @@ jobs:
           retention-days: 7
           if-no-files-found: ignore
 
+  # Vivado host builder (D17, docs/upstream/pipeline.md): the maintainer's builder reads this run's work order, builds the missing entries
+  # (ci/builder_bits.sh) and publishes them as the releases bit-<entry> of this repository; its GitHub App then lets this job through the
+  # environment `bitstreams`, or rejects it (a failed build, a key the builder computes otherwise). No code runs here; the core lanes wait for it.
+  bitstreams:
+    name: "6 Vivado on the builder (environment bitstreams)"
+    needs: [dispatch, approve]
+    if: >-
+      ${{ !cancelled() && needs.dispatch.result == 'success' && needs.dispatch.outputs.vivado_host == 'builder'
+      && needs.dispatch.outputs.missing != '[]'
+      && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+      && (needs.approve.result == 'success' || needs.dispatch.outputs.trusted == 'true') }}
+    runs-on: ubuntu-latest
+    environment: bitstreams
+    timeout-minutes: 5
+    env:
+      MISSING: ${{ needs.dispatch.outputs.missing }}
+    steps:
+      - run: echo "the builder published the entries of $MISSING"
+
   # The entries Vivado built become the releases <prefix>bit-<entry> (ci/bits.py publish: each one this tree's key, its bitstream there,
   # timing met); every later run fetches them by key.
   bits_publish:
@@ -331,10 +362,11 @@ jobs:
   # library), 13 deliver (the artifact deliver-<id>)
   core:
     name: "${{ matrix.core }}: bitstream, app, .cor"
-    needs: [dispatch, lint, bits_publish]
+    needs: [dispatch, lint, bits_publish, bitstreams]
     if: >-
       ${{ !cancelled() && needs.dispatch.result == 'success' && needs.lint.result == 'success'
-      && needs.bits_publish.result != 'failure' && needs.bits_publish.result != 'cancelled' }}
+      && needs.bits_publish.result != 'failure' && needs.bits_publish.result != 'cancelled'
+      && needs.bitstreams.result != 'failure' && needs.bitstreams.result != 'cancelled' }}
     runs-on: ubuntu-latest
     container:
       image: ghcr.io/jondalar/trx64u-build@sha256:706a976b56de400970d5af3bac9358d063c1d87defe6a3630d3ed26c5bae0c08
@@ -435,7 +467,7 @@ jobs:
 
   summary:
     name: Result (the matrix)
-    needs: [dispatch, approve, lint, vivado_local, hz_start, hz_vivado, bits_publish, core, emu]
+    needs: [dispatch, approve, lint, vivado_local, hz_start, hz_vivado, bitstreams, bits_publish, core, emu]
     if: ${{ always() }}
     runs-on: ubuntu-latest
     steps:

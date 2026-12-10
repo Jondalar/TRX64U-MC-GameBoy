@@ -12,7 +12,9 @@ fork mode (any other repository): lists every upstream path the fork changed aga
   --base), with the overrides cores/<id>/override/<path> and the block file each one shadows, and the block files of which a newer
   upstream copy (FROM) moved under an override. Green unless --strict, which makes an upstream path changed by the fork red.
 
-The mode comes from --mode, else from GITHUB_REPOSITORY, else from the URL of the git remote origin. --base defaults to the push's
+The mode comes from --mode, else from the tree itself: a trx64.toml [fork] cores that names a core other than "example" is a clone that ran
+tools/new_core.py, a fork whatever its origin says (a local clone of upstream has upstream's URL as origin); else from GITHUB_REPOSITORY, else
+from the URL of the git remote origin. --base defaults to the push's
 `before` (env BASE_SHA) in upstream mode and to the newest merged tag v* in fork mode; no base = the root commit.
 """
 import fnmatch
@@ -54,6 +56,12 @@ def this_repo():
     url = git("remote", "get-url", "origin", check=False).strip()
     m = re.search(r"[:/]([^/:]+/[^/]+?)(\.git)?$", url)
     return m.group(1) if m else ""
+
+
+def fork_cores():
+    """The cores of trx64.toml [fork] other than the example: non-empty once tools/new_core.py ran (upstream's own list is ["example"])."""
+    cfg, errs = trx64cfg.load()
+    return [] if errs else [c for c in cfg["fork"]["cores"] if c != "example"]
 
 
 def commit_ok(c):
@@ -128,7 +136,7 @@ def main(argv):
             raise SystemExit(__doc__)
     repo = table()[0]
     if mode is None:
-        mode = "upstream" if this_repo().lower() == repo.lower() else "fork"
+        mode = "upstream" if this_repo().lower() == repo.lower() and not fork_cores() else "fork"
     if mode not in ("upstream", "fork"):
         raise SystemExit("--mode is upstream or fork")
     head = head or "HEAD"

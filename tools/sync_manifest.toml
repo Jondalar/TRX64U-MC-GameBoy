@@ -131,6 +131,12 @@ file = ".claude/skills/c64u-gateware/SKILL.md"
 old = "\n---\n\n# "
 new = "\n---\n\n> Copy of TRX64U-MultiCore `.claude/skills/fpga-gateware/SKILL.md` (T279 skill 1, T279.1 D12). The source is kept there; this copy is renewed by `tools/sync_from_multicore.py`. Paths below are MultiCore's tree: here the host files are `blocks/host/`, a core is `cores/<id>/` (docs/upstream/layout.md), and there is no private builder (docs/upstream/pipeline.md). The text below is MultiCore's maintainer text and is not rewritten here: DFX partials, `host/layers.txt`, `ci/plan.py`, the builder, the benches (section 6), the CI and release operations (sections 7 and 8), the person it names and the numbered runs are MultiCore's own. Here every core is a large core and the host is no partition.\n\n# "
 
+# docs/upstream/core-guide.md is this repository's own guide; the copy of MultiCore's core guide is background and says so in its first line
+[edit.core_guide_banner]
+file = "docs/upstream/multicore/core-guide.md"
+old = "# Building your own core\n"
+new = "> **Background, not the guide of a fork.** This is MultiCore's maintainer text, copied unchanged below this note: its file names (`coreapp/cores/<name>.cc`, `host/layers.txt`, `cores/<id>/mono/`, `tools/check_large_copies.py`) and its DFX sections describe MultiCore's tree, which a fork does not have. Build a core with [../core-guide.md](../core-guide.md); read this copy for what the host brings (section 4) and what can be taken over (section 6).\n\n# Building your own core\n"
+
 # ci/ue2emu.sh: no maintainer's local emulator build; UE2EMU_BIN, ue2emu on PATH (the emulator image) or the image of ci/lib.sh.
 # line_has: the edit replaces the one line that holds this text with `new`.
 [edit.ue2emu_no_local_doc]

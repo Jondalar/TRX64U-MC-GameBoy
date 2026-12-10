@@ -7,9 +7,13 @@
 - copies cores/example/ to cores/<id>/ and renames it: layer2_example.v -> layer2_<id>.v (module layer2_<id>), core.toml (id, name, short),
   app/desc.toml ([core] id, name, title, folder, store), app/sdk.toml ([app] name), app/ue2emu.toml, the register block's ID parameter
   (the four characters, byte 0 first) and gateware.toml's identity;
-- writes trx64.toml [fork] cores = ["<id>"] (cores/example stays: it is upstream's folder, a merge keeps it in step);
-- renders README.md, BUILD.md, CONTRIBUTING.md, PROVENANCE.md and LICENSING.md from docs/upstream/templates/<name>.in with the core's
-  name, id and repository (@CORE_ID@, @CORE_NAME@, @REPO@, @UPSTREAM@); ci/lint.sh fails on any @NAME@ left.
+- renames the core's library too (app/sdk.toml [[library]], desc.toml hooks and op, lib/example.cc -> lib/<id>.cc, its register function,
+  operation and state names);
+- the first run writes trx64.toml [fork] cores = ["<id>"] (cores/example stays: it is upstream's folder, a merge keeps it in step) and renders
+  README.md, BUILD.md, CONTRIBUTING.md, PROVENANCE.md and LICENSING.md from docs/upstream/templates/<name>.in with the core's name, id and
+  repository (@CORE_ID@, @CORE_NAME@, @REPO@, @UPSTREAM@); ci/lint.sh fails on any @NAME@ left;
+- a further run (cores already names a core other than example) ADDS the id to cores and leaves the five documents alone: they are the fork's
+  now, one set for the whole repository. --repo is not used then. The pipeline builds every core of the list (ci/dispatch.py).
 Refuses an id that exists. Commit the result and push: the pipeline builds <id>.cor (the bitstream key is new: docs/upstream/build-local.md).
 """
 import os
@@ -85,14 +89,46 @@ def main(argv):
     sub_file(os.path.join(dst, "app", "ue2emu.toml"), [('name = "example"', 'name = "%s"' % cid), ('id = "EXMP"', 'id = "%s"' % four),
                                                        ('core = "Example"', 'core = "%s"' % name), ('id = "example"', 'id = "%s"' % cid),
                                                        ("/Usb0/cores/example.cor", "/Usb0/cores/%s.cor" % cid)])
-    # trx64.toml: only the cores line changes
+    # the core's library (its code, lib/): not "example" any more
+    os.rename(os.path.join(dst, "app", "lib", "example.cc"), os.path.join(dst, "app", "lib", "%s.cc" % cid))
+    sub_file(os.path.join(dst, "app", "lib", "%s.cc" % cid), [("example_register", "%s_register" % cid), ("example.save", "%s.save" % cid),
+                                                              ("example.frames", "%s.frames" % cid), ("library `example`", "library `%s`" % cid)])
+    sub_file(os.path.join(dst, "app", "sdk.toml"), [('[[library]]\nname = "example"\nsources = ["example.cc"', '[[library]]\nname = "%s"\nsources = ["%s.cc"' % (cid, cid)),
+                                                    ('register = "example_register"', 'register = "%s_register"' % cid),
+                                                    ("the core's own library `example`", "the core's own library `%s`" % cid),
+                                                    ("the operation example.save", "the operation %s.save" % cid),
+                                                    ("the state example.frames", "the state %s.frames" % cid)])
+    sub_file(os.path.join(dst, "app", "desc.toml"), [('hooks = "example"', 'hooks = "%s"' % cid), ('op = "example.save"', 'op = "%s.save"' % cid),
+                                                     ("the library example (lib/example.cc)", "the library %s (lib/%s.cc)" % (cid, cid))])
+    # comments that name the module, the folder or the ID of the example
+    for rel in ("core.toml", "app/gateware.toml", "app/ue2emu.toml", "layer2_%s.v" % cid, "app/sdk.toml", "app/desc.toml", "app/lib/%s.cc" % cid):
+        pth = os.path.join(dst, rel)
+        s = open(pth, encoding="utf-8").read()
+        for old, new in (("cores/example/layer2_example.v", "cores/%s/layer2_%s.v" % (cid, cid)), ("layer2_example.v", "layer2_%s.v" % cid),
+                         ("check example", "check %s" % cid), ('ID "EXMP"', 'ID "%s"' % four), ("504D5845", idhex[4:]),
+                         ("example_register", "%s_register" % cid), ("cores/example/", "cores/%s/" % cid),
+                         ("(the example: ", "(this core: "), ("The example core of TRX64U-MC-CoreExample", "The %s core, made from the example core of TRX64U-MC-CoreExample" % name),
+                         ("The code of the example core", "The code of the %s core" % name), ("The example core", "The %s core" % name), ("of the example core", "of the %s core" % name)):
+            s = s.replace(old, new)
+        open(pth, "w", encoding="utf-8").write(s)
+    # trx64.toml: the cores line (the first core replaces the example's list, a further one is added) and the repository's name
     tp = trx64cfg.path()
     t = open(tp).read()
-    t2, n = re.subn(r'(?m)^cores\s*=\s*\[[^\]]*\]', 'cores = ["%s"]' % cid, t)
-    if n != 1:
+    m = re.search(r'(?m)^cores\s*=\s*\[([^\]]*)\]', t)
+    if not m:
         raise SystemExit("new_core: trx64.toml has no one-line `cores = [...]` in [fork]")
-    t2 = re.sub(r'(?m)^name\s*=\s*"TRX64U-MC-CoreExample"', 'name = "%s"' % repo.split("/")[-1], t2)
+    have = re.findall(r'"([^"]+)"', m.group(1))
+    first = have in ([], ["example"])
+    cores = [cid] if first else have + [cid]
+    t2 = t[:m.start()] + 'cores = [%s]' % ", ".join('"%s"' % c for c in cores) + t[m.end():]
+    if first:
+        t2 = re.sub(r'(?m)^name\s*=\s*"TRX64U-MC-CoreExample"', 'name = "%s"' % repo.split("/")[-1], t2)
     open(tp, "w").write(t2)
+    if not first:
+        print("new_core: cores/%s (%s, ID %s), trx64.toml cores = [%s]; the five documents are the fork's and stay as they are" %
+              (cid, name, four, ", ".join('"%s"' % c for c in cores)))
+        print("next: python3 tools/layer2_ports.py check %s; git add cores/%s trx64.toml; commit; push" % (cid, cid))
+        return 0
     up = trx64cfg.toml_load(os.path.join(ROOT, "ci", "upstream.toml"))["upstream"]["repository"]
     tdir = os.path.join(ROOT, "docs", "upstream", "templates")
     for s in SEEDS:

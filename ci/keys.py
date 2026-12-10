@@ -5,7 +5,10 @@ out) of every tracked file its gateware reads, as the git index of a commit hold
 
     python3 ci/keys.py <id> [--commit C]       print the entry <id>-<key>
     python3 ci/keys.py --all [--commit C]      print {"<id>": "<id>-<key>", ...} for trx64.toml [fork] cores
+    python3 ci/keys.py names                   print the entry of each of trx64.toml [fork] cores, one per line
     python3 ci/keys.py specs <id>              print the pathspecs, one per line
+    --data DIR (any form): the tree whose trx64.toml, core.toml files, tools/sync_manifest.toml and git index are hashed is DIR, not
+    this one; DIR is only read, and only this tree's code runs (ci/keys.sh --data, the key run of the maintainer's builder, D17)
 
 The files: blocks/<b> for each block of core.toml `blocks`; cores/<id> without app/, sim/, logo/ and core.toml (overrides are in); the build
 scripts tools/build_core.sh and tools/build_core.tcl. The text beside them: the part, trx64.toml vivado.image, core.toml's blocks, features,
@@ -26,6 +29,7 @@ ROOT = os.path.dirname(HERE)
 sys.path.insert(0, os.path.join(ROOT, "tools"))
 import trx64cfg  # noqa: E402
 
+DATA = ROOT   # the tree that is hashed (--data DIR); the code is always this tree's
 PART = "xc7a50tfgg484-1"
 BUILD_FILES = ["tools/build_core.sh", "tools/build_core.tcl"]
 CORE_KEYS = ["blocks", "features", "defs", "rtl", "layer2_extra"]
@@ -38,7 +42,7 @@ def specs(cid, core):
 
 
 def run(args, **kw):
-    r = subprocess.run(args, cwd=ROOT, capture_output=True, **kw)
+    r = subprocess.run(args, cwd=DATA, capture_output=True, **kw)
     if r.returncode != 0:
         raise SystemExit("keys: %s failed: %s" % (" ".join(args[:4]), (r.stderr or b"").decode(errors="replace").strip()))
     return r.stdout
@@ -56,7 +60,7 @@ def stage_of(blocks, commit):
         text = run(["git", "show", "%s:tools/sync_manifest.toml" % commit]).decode()
         st = trx64cfg.toml_loads(text, "tools/sync_manifest.toml@%s" % commit[:8])["stage"]
     else:
-        st = trx64cfg.toml_load(os.path.join(ROOT, "tools", "sync_manifest.toml"))["stage"]
+        st = trx64cfg.toml_load(os.path.join(DATA, "tools", "sync_manifest.toml"))["stage"]
     return {b: st.get(b, "") for b in blocks}
 
 
@@ -81,13 +85,33 @@ def entry(cid, commit=None, image=None):
     return "%s-%s" % (cid, hashlib.sha256(body + extra.encode()).hexdigest()[:16])
 
 
+def use_data(d):
+    """Hash the tree d instead of this one: trx64cfg reads its trx64.toml and cores/, git runs in it (its index, its objects)."""
+    global DATA
+    d = os.path.abspath(d)
+    if not os.path.isdir(os.path.join(d, ".git")):
+        raise SystemExit("keys: --data %s is no git checkout" % d)
+    DATA = d
+    trx64cfg.ROOT = d
+
+
 def main(argv):
     commit = None
-    if "--commit" in argv:
-        i = argv.index("--commit")
-        commit = argv[i + 1]
-        argv = argv[:i] + argv[i + 2:]
-    if len(argv) == 2 and argv[0] == "specs":
+    for opt in ("--commit", "--data"):
+        if opt in argv:
+            i = argv.index(opt)
+            if i + 1 >= len(argv):
+                raise SystemExit(__doc__)
+            if opt == "--commit":
+                commit = argv[i + 1]
+            else:
+                use_data(argv[i + 1])
+            argv = argv[:i] + argv[i + 2:]
+    if argv == ["names"]:
+        cfg = trx64cfg.load(strict=True)[0]
+        for c in cfg["fork"]["cores"]:
+            print(entry(c, commit, cfg["vivado"]["image"]))
+    elif len(argv) == 2 and argv[0] == "specs":
         print("\n".join(specs(argv[1], trx64cfg.core(argv[1]))))
     elif argv == ["--all"]:
         cfg = trx64cfg.load(strict=True)[0]

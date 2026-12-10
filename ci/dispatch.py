@@ -9,15 +9,19 @@ cores/*/core.toml only; no lane, core or per-fork value is written in this file 
           cores         the cores of trx64.toml [fork] cores
           entries       {"<id>": "<id>-<key>"} (ci/keys.py)
           missing       the cores whose entry no release holds (ci/bits.py)
-          vivado_host   none | local | ephemeral: trx64.toml [vivado] host, none for a pull request (no code of a pull request reaches a
-                        machine of the fork's)
+          vivado_host   none | local | ephemeral | builder: trx64.toml [vivado] host, none for a pull request (no code of a pull request
+                        reaches a machine of the fork's or the maintainer's builder)
           vivado_label  [vivado] runner_label;  vivado_image  [vivado] image;  vivado_timeout  [vivado] timeout_minutes
-          trusted       true for a push or dispatch whose actor is in [vivado] approvers and started the run (no approval needed)
+          trusted       true for a push or dispatch whose actor is in [vivado] approvers and started the run (no approval needed); with host
+                        builder for a push only (the builder's rule a; a dispatch is its rule b when main holds the commit, else rule c: the approval of `vivado`)
+          work_order    true when host is builder and a key is missing: WORK_ORDER_OUT (when set) is then written, the builder's work order
+                        {"version": 1, "sha": GITHUB_SHA, "lanes": ["bits:<id>", ...], "entries": ["<id>-<key>", ...]}, one per missing core
           publish       true for a push to a branch of [releases] publish_refs or of a tag v<x.y.z>
           registry      true when publish is, the ref is a tag v<x.y.z> and [registry] publish is on (T239.4.5)
           eph_*         the [ephemeral] values (types, locations, cap_minutes, snapshot_selector)
         and appends the plan to $GITHUB_STEP_SUMMARY when that is set.
-    env  GITHUB_EVENT_NAME, GITHUB_REF_TYPE, GITHUB_REF_NAME, GITHUB_ACTOR_ID, GITHUB_ACTOR, GITHUB_TRIGGERING_ACTOR (GitHub sets them)
+    env  GITHUB_EVENT_NAME, GITHUB_REF_TYPE, GITHUB_REF_NAME, GITHUB_ACTOR_ID, GITHUB_ACTOR, GITHUB_TRIGGERING_ACTOR, GITHUB_SHA (GitHub
+         sets them); WORK_ORDER_OUT (the matrix sets it)
 """
 import json
 import os
@@ -51,15 +55,23 @@ def main(argv):
     host, why = v["host"], "trx64.toml [vivado] host"
     if event not in ("push", "workflow_dispatch") and host != "none":
         host, why = "none", "a %s never reaches the fork's Vivado machines (trx64.toml says %s)" % (event, v["host"])
-    trusted = (event in ("push", "workflow_dispatch") and env("GITHUB_ACTOR", "") == env("GITHUB_TRIGGERING_ACTOR", "")
-               and env("GITHUB_ACTOR_ID", "") in [str(a) for a in v["approvers"]])
+    trusted = (event in (("push",) if host == "builder" else ("push", "workflow_dispatch"))
+               and env("GITHUB_ACTOR", "") == env("GITHUB_TRIGGERING_ACTOR", "") and env("GITHUB_ACTOR_ID", "") in [str(a) for a in v["approvers"]])
+    work_order = host == "builder" and bool(missing)
+    if work_order and env("WORK_ORDER_OUT"):
+        sha = env("GITHUB_SHA", "")
+        if not re.match(r"^[0-9a-f]{40}$", sha):
+            raise SystemExit("dispatch: GITHUB_SHA %r is no commit: no work order" % sha)
+        with open(env("WORK_ORDER_OUT"), "w") as f:
+            json.dump({"version": 1, "sha": sha, "lanes": ["bits:" + c for c in missing], "entries": [entries[c] for c in missing]}, f, indent=1)
+            f.write("\n")
     tag_v = ref_type == "tag" and re.match(r"^v\d+\.\d+\.\d+$", ref) is not None
     publish = event == "push" and (tag_v or (ref_type == "branch" and ref in cfg["releases"]["publish_refs"]))
     e = cfg["ephemeral"]
     out = {
         "lint_groups": ["tree"] + ["core:" + c for c in cores], "cores": cores, "entries": entries, "missing": missing,
         "vivado_host": host, "vivado_label": v["runner_label"], "vivado_image": v["image"], "vivado_timeout": v["timeout_minutes"],
-        "trusted": trusted, "publish": publish, "registry": publish and tag_v and cfg["registry"]["publish"],
+        "trusted": trusted, "work_order": work_order, "publish": publish, "registry": publish and tag_v and cfg["registry"]["publish"],
         "eph_types": " ".join(e["types"]), "eph_locations": " ".join(e["locations"]), "eph_cap_minutes": e["cap_minutes"],
         "eph_snapshot_selector": e["snapshot_selector"],
     }

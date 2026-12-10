@@ -2,7 +2,7 @@
 repository = "Jondalar/TRX64U-MultiCore"
 commit = "f598d1f3baf9a6aadff3e106cd68b59fd2707c36"
 what = "MultiCore's guides a core builder reads"
-edits = []
+edits = ["core-guide.md: core_guide_banner"]
 files = [
   "adr-0065-large-cores-only.md (from docs/adr/0065-large-cores-only-from-0-4.md)",
   "core-app-guide.md (from docs/dev/core-app-guide.md)",

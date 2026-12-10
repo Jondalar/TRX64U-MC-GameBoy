@@ -71,6 +71,9 @@ def missing_msg(cid, entry):
         msg += (" Vivado host is none (trx64.toml [vivado] host): build it on a machine with your vivado-env image and publish it -"
                 " tools/build_local.sh %s --publish (docs/upstream/build-local.md) - or set host to local or ephemeral"
                 " (docs/upstream/runner-local.md, docs/upstream/runner-ephemeral.md)." % cid)
+    elif host == "builder":
+        msg += (" Vivado host is builder: the maintainer's builder did not publish it (the commit's statuses builder/bits-%s and"
+                " builder/order say why; docs/upstream/pipeline.md)." % cid)
     else:
         msg += " Vivado host is %s: the Vivado job of this run did not publish it (see its log)." % host
     return msg

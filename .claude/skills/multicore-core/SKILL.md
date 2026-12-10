@@ -15,7 +15,7 @@ The code is the evidence: the scripts, the reports of Vivado, the run's log. Rea
 
 - From 0.4.x every core is a **large core**: one full bitstream of the XC7A50T = MultiCore's host top (`blocks/host/top.v`: HDMI, the A/V
   port, DDR2, the RISC-V system with Gideon's peripherals, USB, network, buttons, the ICAP loader) + the core's module `layer2_<id>`.
-  The host menu starts it; "Return to host menu" goes back through the ICAP loader (hand-over contract §7). DFX partial cores are
+  The host menu starts it; "Return to host menu" goes back by an IPROG from flash address 0 through the ICAP loader (hand-over contract §7, `docs/upstream/core-guide.md`). DFX partial cores are
   MultiCore's past (ADR-0065, `docs/upstream/multicore/adr-0065-large-cores-only.md`); do not build one here.
 - `layer2_<id>` has exactly the 247 ports of `blocks/contract/layer2_ports.txt`. `tools/build_core.sh` renames it to `layer2`.
   `python3 tools/layer2_ports.py check <id>` is the check; `decl` prints the declarations.
@@ -65,7 +65,9 @@ outside `upstream/`. A fork that edits an upstream path gets a conflict at the n
   key in every fork; `ci/bits.py` fetches `<prefix>bit-<id>-<key>` from the fork's releases, then upstream's.
 - `[vivado] host`: `none` (default: a missing key is red, the message says `tools/build_local.sh <id> --publish`), `local`
   (`runners/local/install.sh`, one label, no default labels, a hook that refuses all but push/dispatch of `pipeline.yml`), `ephemeral`
-  (`ci/ephemeral/`, a Hetzner server from the fork's snapshot, keeper and sweep). A pull request never reaches either machine.
+  (`ci/ephemeral/`, a Hetzner server from the fork's snapshot, keeper and sweep), `builder` (the maintainer's builder, only for a
+  repository it has a row for: the work order, the job `bitstreams`, `ci/keys.sh --data`, `ci/builder_bits.sh`; docs/upstream/pipeline.md).
+  A pull request never reaches any of them.
 - A red run: read the job's log first. `LANE RED: <id> fetch` = no entry for the key (publish one or switch the host); `LINT RED` names
   the file; `core_round` names the first missing step and prints the end of the emulator console.
 - Do not iterate over CI: run `ci/lint.sh`, `tools/build_core.sh --stage-only`, `tools/pack_core.sh --app-only` locally first.
