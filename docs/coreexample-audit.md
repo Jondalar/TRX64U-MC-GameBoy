@@ -30,6 +30,29 @@ Severity: **S1** blocks the walk or leads to a wrong core, **S2** costs hours or
 | A17 | S3 | `README.md:42-53`, `docs/upstream/updates.md:3-12`, `tools/check_ownership.py` | Updates are taken by merging upstream's release tags `v<x.y.z>`, but upstream has none (`git ls-remote --tags` lists no `v*`; only `bit-example-*` and `example-*`). A fork cannot follow the guide yet, and `check_ownership.py` in fork mode compares nothing ("no upstream release tag (v*) is merged into HEAD ... not listed") until a first `v*` exists. |
 | A18 | S4 | `.github/workflows/*.yml` (`actions/checkout@11bd719…` v4.2.2, `actions/cache@5a3ec84…` v4.2.3) | Every run of a fresh copy carries the annotation "Node.js 20 is deprecated ... being forced to run on Node.js 24" for the pinned actions (run 48637301453). The pins want a bump upstream. |
 
+## Upstream's fixes, checked against v0.1.2 (2026-12-10)
+
+Checked by running the tool in a scratch clone of `v0.1.2` or by reading the named file; not taken from the commit messages.
+
+| # | State | Evidence |
+|---|---|---|
+| A1 | fixed | `fork.md:12-13, 25` "A start without a fork", copy when the owner cannot fork |
+| A2, A14 | fixed | `build-local.md:18-27`: the table "Linux x86-64 / macOS (arm64)" says what runs where |
+| A3 | fixed | `fork.md:43-46`: what the key is, a renamed core never shares the example's key |
+| A4 | fixed | `build-local.md:53`: `ci/bits.py fetch <id> --out ...` fetches a published entry by hand |
+| A5 | fixed | `docs/upstream/core-guide.md` (new, fork side); MultiCore's guide kept as background |
+| A6 | partly | `core-guide.md:33-36` points to section 4 of MultiCore's guide for audio, input, storage, DDR2; still no worked example in a fork for sound, input, a ROM file into DDR2, a save file. The Game Boy core will be the first |
+| A7 | fixed | `core-guide.md:37-41`: the SDK's `api.md` and `include/` as the reference, `api->sys->wall_time` named |
+| A8 | fixed | `example-core.md:34-35`: IPROG from flash address 0, nothing loaded through the ICAP |
+| A9 | fixed | scratch clone: `new_core.py aaa`, then `bbb` gives `cores = ["aaa", "bbb"]` and leaves README.md untouched |
+| A10 | fixed | `fork.md:40`: `.git/info/exclude` or `cores/<id>/.gitignore` |
+| A11, A15 | stated | `fork.md:7`: GitHub only, "no path" for another host; the templates' `github.com` links are therefore consistent |
+| A12 | fixed | scratch clone with `origin` = upstream after `new_core.py`: `check_ownership.py` runs in fork mode against `v0.1.2` |
+| A13 | fixed | scratch clone: the library, its file, hooks, operation, state and register function are renamed (`cores/bbb/app/lib/bbb.cc`, `hooks = "bbb"`, `op = "bbb.save"`) |
+| A16 | fixed | `fork.md:58`: disable the sweep in the Actions tab |
+| A17 | fixed | tags `v0.1.0`, `v0.1.1`, `v0.1.2` exist; this repository merged `v0.1.2` without a conflict |
+| A18 | open | the action pins are unchanged |
+
 ## Where the walk stands (2026-12-10)
 
 | Step of the task | State |
@@ -38,5 +61,6 @@ Severity: **S1** blocks the walk or leads to a wrong core, **S2** costs hours or
 | `new_core.py` | done for `gameboy` (GBOY) and `gba` (GBAD); `cores` fixed by hand, the five documents written by hand (A9) |
 | lint | `ci/lint.sh tree`, `core:example`, `core:gameboy`, `core:gba`: green on macOS |
 | app, `.cor`, emulator round | run 48637301453 (`9ad969f`): lint 3x green, app of both cores green (1,364,788 bytes), core lanes red at `fetch` as `fork.md` says (no entry `gameboy-baf1921ab4562d8a`); emulator not reached |
-| Vivado | the shared builder's pull pipeline, row to be added by the MultiCore session |
+| Vivado | run 48649717132 (`02f9950`, host `builder`): waited at `bitstreams`, the builder published `bit-gameboy-baf1921ab4562d8a` (WNS +0.330 ns) and `bit-gba-7b082b02692f59b5` (WNS +0.106 ns), all jobs green in 16 min, emulator round green for both, pre-releases `gameboy-02f99504` and `gba-02f99504` (`gameboy.cor` 3,102,820 bytes). Host + example core: 13,097 LUT (40.17 %), 17,137 FF, 26.5 of 75 block RAM tiles, 33 DSP |
+| board | open: Alex starts both `.cor` from the host menu |
 | not tested | the GitHub-fork behaviour (`fork.md` §2: Actions off in a new fork, fork pull requests, "Sync fork") |
