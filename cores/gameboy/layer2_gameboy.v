@@ -1,12 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// The example core of TRX64U-MC-CoreExample (T279.1 P-6, D10): a test picture as an RGB565 frame buffer in the DDR2, which the host's pixel
-// layer shows on HDMI and the host's A/V port scans out at 15 kHz (blocks/host/hdmi_out.v, av_rgb.v). The module has exactly the ports of
-// the contract (blocks/contract/layer2_ports.txt, tools/layer2_ports.py check example); tools/build_core.sh renames it to `layer2`, the
-// module the host top instantiates, and builds host and core flat as one bitstream (a large core). Built after MultiCore's
-// cores/ddt_novic/layer2_ddt_novic.v: the register block, the frame writer and the raster are blocks/ddt/.
-// What the core does not use sits at the idle value of the host's decoupler (MultiCore host/top.v): no drive, no IEC, no cartridge port,
-// no sound. Network, USB and SD are the host's (the app uses them through the base); the way back to the host menu is the ICAP loader of the
-// host top (MultiCore's hand-over contract section 7).
+// The Game Boy core (docs/specs/gameboy.md): Game Bub's Game Boy / Game Boy Color machine (rtl/gamebub_gb.sv, generated from chisel/) on
+// its own 8 MHz clock (rtl/gb_clk.v), the cartridge image in the DDR2 behind a cache on the port c_* (rtl/gb_cartmem.v), the picture as an
+// RGB565 frame buffer in the DDR2 through the port e_* (rtl/gb_video.v, blocks/ddt/ddt_pixw.v) for the host's pixel layer, the sound at
+// 48 kHz to the host's audio, the buttons from the app's USB pad and the C64's joysticks and keys (rtl/gb_pad.v). The app's window: the
+// common registers of blocks/ddt/ddt_regs.v and the core's own (rtl/gb_regs.v). The module has exactly the ports of the contract
+// (blocks/contract/layer2_ports.txt); tools/build_core.sh renames it to `layer2` and builds host and core as one bitstream.
+// What the core does not use sits at the idle value of the host's decoupler (MultiCore host/top.v): no drive, no IEC, no cartridge port.
 `timescale 1ns / 1ps
 module layer2_gameboy (
     input  wire IEC_ATN_I,
@@ -258,32 +257,64 @@ module layer2_gameboy (
     output wire signed [23:0] audio_r
 );
 
-    // ---------------------------------------------------------------- the machine: raster, pattern, frame count
-    // CTRL (0x0A0): b0 reset hold, b1 halt (Freeze), b3:2 the pattern (the menu's "Test picture", app/desc.toml)
+    // ---------------------------------------------------------------- the machine's clock and reset
+    wire gb_clk, gb_locked;
+    gb_clk clkgen (.cpu_clk(cpu_clk), .rst(cpu_rst), .gb_clk(gb_clk), .locked(gb_locked));
+
+    // CTRL (0x0A0, ddt_regs): b0 reset hold, b1 halt (Freeze). The machine is held in reset until the app sets gb_regs CTRL.run.
     wire [7:0]  ctrl;
-    wire        halt = c64_halt_req | mc_halt_s[1] | machine_ctl[1] | ctrl[1];
+    wire        g_run;
+    wire        halt = c64_halt_req | mc_halt_s[1] | machine_ctl[1] | ctrl[1] | app_pause;
     reg         halted_q = 1'b0;
     always @(posedge cpu_clk) halted_q <= halt;
-    wire [15:0] rgb565;
-    wire        hblank, vblank, dotst, video_rst;
-    wire [31:0] frames;
-    example_video video (
-        .cpu_clk(cpu_clk), .hold(ctrl[0]), .halt(halted_q), .pattern(ctrl[3:2]), .mclk(mclk), .mclk_rst(mclk_rst),
-        .rgb565(rgb565), .hblank(hblank), .vblank(vblank), .dotst(dotst), .video_rst(video_rst), .frames(frames)
-    );
+    wire        m_rst_cpu = cpu_rst | ctrl[0] | ~g_run;
+    (* ASYNC_REG = "TRUE" *) reg [2:0] rst_s = 3'b111;
+    (* ASYNC_REG = "TRUE" *) reg [1:0] halt_s = 2'b11;
+    wire        gb_rst = rst_s[2];              // the machine's reset (gb_clk)
+    always @(posedge gb_clk or negedge gb_locked) begin
+        if (!gb_locked) rst_s <= 3'b111;
+        else rst_s <= {rst_s[1:0], m_rst_cpu};
+    end
+    always @(posedge gb_clk) halt_s <= {halt_s[0], halted_q};
     assign c64_halted = halted_q;
     assign c64_leds = 5'd0;
-    wire [7:0] status = {6'd0, halted_q, ctrl[0] | cpu_rst};
+    wire [7:0] status = {6'd0, halted_q, ctrl[0] | cpu_rst | ~g_run};
 
     // ---------------------------------------------------------------- the window the app reads (0x101A0000, app/gateware.toml)
     wire [31:0] fb_base, fb_stride;
     wire [7:0]  fb_latest, fb_seq;
     wire [15:0] fb_over;
-    ddt_regs #(.ID(32'h594F4247), .GEOM_LINES(16'd200), .PIX_W(16'd352)) regs (     // ID "GBOY", byte 0 first
-        .clk(cpu_clk), .we(cw_we), .re(cw_re), .addr(cw_addr), .wdata(cw_wdata), .rdata(cw_rdata), .ack(cw_ack), .irq(cw_irq),
+    wire [7:0]  ddt_rdata, gb_rdata;
+    reg  [31:0] frames = 32'd0;
+    ddt_regs #(.ID(32'h594F4247), .GEOM_LINES(16'd144), .PIX_W(16'd352)) regs (     // ID "GBOY", byte 0 first
+        .clk(cpu_clk), .we(cw_we), .re(cw_re), .addr(cw_addr), .wdata(cw_wdata), .rdata(ddt_rdata), .ack(cw_ack), .irq(cw_irq),
         .build(usr_access), .ddr_cal(ddr_cal), .px_we(px_we), .px_re(px_re), .px_rdata(px_rdata),
         .ev_vsync(px_ev_vsync), .ev_flip(px_ev_flip), .ctrl(ctrl), .status(status), .info(frames),
         .fb_latest(fb_latest), .fb_seq(fb_seq), .fb_over(fb_over), .fb_base(fb_base), .fb_stride(fb_stride)
+    );
+    assign cw_rdata = ddt_rdata | gb_rdata;
+
+    wire        g_cgb, g_has_ram, g_has_rtc, g_correct, g_flush_tgl, g_boot_we, g_rtc_latch, g_rtc_we_tgl;
+    wire [2:0]  g_mbc;
+    wire [7:0]  g_pad, g_boot_data;
+    wire [11:0] g_boot_addr;
+    wire [31:0] g_rom_base, g_ram_base;
+    wire [22:0] g_rom_mask;
+    wire [16:0] g_ram_mask;
+    wire [39:0] g_rtc_wr, rtc_rd;
+    wire [255:0] g_pal;
+    wire [15:0] g_off, gb_pc;
+    wire        cache_busy;
+    wire [31:0] misses;
+    reg  [31:0] ram_writes = 32'd0, stalls = 32'd0;
+    gb_regs gregs (
+        .clk(cpu_clk), .we(cw_we), .re(cw_re), .addr(cw_addr), .wdata(cw_wdata), .rdata(gb_rdata),
+        .run(g_run), .cgb(g_cgb), .has_ram(g_has_ram), .has_rtc(g_has_rtc), .mbc(g_mbc), .correct(g_correct), .pad(g_pad),
+        .rom_base(g_rom_base), .rom_mask(g_rom_mask), .ram_base(g_ram_base), .ram_mask(g_ram_mask),
+        .flush_tgl(g_flush_tgl), .cache_busy(cache_busy), .misses(misses), .ram_writes(ram_writes), .stalls(stalls), .pc(gb_pc),
+        .boot_we(g_boot_we), .boot_addr(g_boot_addr), .boot_data(g_boot_data),
+        .rtc_rd(rtc_rd), .rtc_wr(g_rtc_wr), .rtc_latch(g_rtc_latch), .rtc_we_tgl(g_rtc_we_tgl),
+        .dmg_pal(g_pal), .off_colour(g_off)
     );
 
     // the drive and GCR windows: nothing behind them, they answer at once with 0 (a stray access is no bus timeout)
@@ -299,14 +330,133 @@ module layer2_gameboy (
     assign drv_io_nc = 1'b0;
     assign gcr_io_nc = 1'b0;
 
+    // ---------------------------------------------------------------- the machine (gb_clk)
+    wire        jp_a, jp_b, jp_sel, jp_start, jp_up, jp_down, jp_left, jp_right;
+    gb_pad pad (
+        .clk(gb_clk), .joy1(c64_joy1), .joy2(c64_joy2), .keys(c64_keys), .app(g_pad),
+        .a(jp_a), .b(jp_b), .select(jp_sel), .start(jp_start), .up(jp_up), .down(jp_down), .left(jp_left), .right(jp_right)
+    );
+
+    // RTC writes: a toggle from cpu_clk; RTC_W and the latch select are quasi-static (the app sets them before the toggle)
+    (* ASYNC_REG = "TRUE" *) reg [2:0] rtcw_s = 3'd0;
+    always @(posedge gb_clk) rtcw_s <= {rtcw_s[1:0], g_rtc_we_tgl};
+    wire        rtc_we = rtcw_s[2] ^ rtcw_s[1];
+
+    wire [14:0] px;
+    wire        px_valid, ppu_hb, ppu_vb, lcd_on, dmg_isbg, dmg_pi;
+    wire [1:0]  dmg_shade;
+    wire [15:0] au_l, au_r;
+    wire        au_valid;
+    wire        boot_rd;
+    wire [11:0] boot_a;
+    wire [7:0]  boot_q;
+    wire        da_en, da_write, da_rom, da_valid;
+    wire [22:0] da_addr;
+    wire [7:0]  da_wdata, da_rdata;
+    wire        gb_stalled, gb_enable;
+    wire        rtc_halt, rtc_ovf;
+    wire [8:0]  rtc_days;
+    wire [4:0]  rtc_hours;
+    wire [5:0]  rtc_min, rtc_sec;
+    assign rtc_rd = {rtc_ovf, rtc_halt, 5'd0, rtc_days, 3'd0, rtc_hours, 2'd0, rtc_min, 2'd0, rtc_sec};    // gb_regs RTC layout
+    gb_TrxGameboy gb (
+        .clock(gb_clk), .reset(gb_rst),
+        .io_run(~halt_s[1]), .io_isCgb(g_cgb),
+        .io_cartConfig_hasRumble(1'b0), .io_cartConfig_hasRtc(g_has_rtc), .io_cartConfig_hasRam(g_has_ram),
+        .io_cartConfig_mbcType(g_mbc), .io_cartConfig_enabled(1'b1),
+        .io_joypad_start(jp_start), .io_joypad_select(jp_sel), .io_joypad_b(jp_b), .io_joypad_a(jp_a),
+        .io_joypad_down(jp_down), .io_joypad_up(jp_up), .io_joypad_left(jp_left), .io_joypad_right(jp_right),
+        .io_ppu_pixel(px), .io_ppu_valid(px_valid), .io_ppu_hblank(ppu_hb), .io_ppu_vblank(ppu_vb), .io_ppu_lcdEnable(lcd_on),
+        .io_ppu_dmgColor_isBg(dmg_isbg), .io_ppu_dmgColor_paletteIndex(dmg_pi), .io_ppu_dmgColor_color(dmg_shade),
+        .io_apu_left(), .io_apu_right(),
+        .io_audio_left(au_l), .io_audio_right(au_r), .io_audio_valid(au_valid),
+        .io_bootRom_read(boot_rd), .io_bootRom_address(boot_a), .io_bootRom_data(boot_q),
+        .io_dataAccess_enable(da_en), .io_dataAccess_write(da_write), .io_dataAccess_selectRom(da_rom),
+        .io_dataAccess_address(da_addr), .io_dataAccess_dataWrite(da_wdata), .io_dataAccess_dataRead(da_rdata),
+        .io_dataAccess_valid(da_valid),
+        .io_rtcAccess_readState_halt(rtc_halt), .io_rtcAccess_readState_dayOverflow(rtc_ovf),
+        .io_rtcAccess_readState_days(rtc_days), .io_rtcAccess_readState_hours(rtc_hours),
+        .io_rtcAccess_readState_minutes(rtc_min), .io_rtcAccess_readState_seconds(rtc_sec),
+        .io_rtcAccess_writeState_halt(g_rtc_wr[38]), .io_rtcAccess_writeState_dayOverflow(g_rtc_wr[39]),
+        .io_rtcAccess_writeState_days({g_rtc_wr[32], g_rtc_wr[31:24]}), .io_rtcAccess_writeState_hours(g_rtc_wr[20:16]),
+        .io_rtcAccess_writeState_minutes(g_rtc_wr[13:8]), .io_rtcAccess_writeState_seconds(g_rtc_wr[5:0]),
+        .io_rtcAccess_writeEnable(rtc_we), .io_rtcAccess_latchSelect(g_rtc_latch),
+        .io_stalled(gb_stalled), .io_enable(gb_enable),
+        .io_cpuDebug_regB(), .io_cpuDebug_regC(), .io_cpuDebug_regD(), .io_cpuDebug_regE(), .io_cpuDebug_regH(), .io_cpuDebug_regL(),
+        .io_cpuDebug_regF(), .io_cpuDebug_regA(), .io_cpuDebug_regSp(), .io_cpuDebug_regPc(gb_pc)
+    );
+
+    // the boot ROM: SameBoy's built in (rtl/gb_bootrom.v); the app may overwrite it with the user's own through BOOT_ADDR/BOOT_DATA
+    gb_bootrom bootrom (
+        .clk(gb_clk), .rd(boot_rd), .cgb(g_cgb), .addr(boot_a), .q(boot_q),
+        .wclk(cpu_clk), .we(g_boot_we), .waddr(g_boot_addr), .wdata(g_boot_data)
+    );
+
+    // statistics for the app: cartridge RAM writes (the app saves when they move), clocks held for the cartridge memory, frames
+    always @(posedge gb_clk) begin
+        if (da_en && da_write && !da_rom) ram_writes <= ram_writes + 32'd1;
+        if (gb_stalled) stalls <= stalls + 32'd1;
+    end
+
+    // ---------------------------------------------------------------- the cartridge memory: the images in the DDR2 through the port c_*
+    (* ASYNC_REG = "TRUE" *) reg [2:0] fl_s = 3'd0;
+    reg         flush = 1'b0;
+    always @(posedge ui_clk) begin
+        fl_s <= {fl_s[1:0], g_flush_tgl};
+        flush <= fl_s[2] ^ fl_s[1];
+    end
+    gb_cartmem cartmem (
+        .clk(gb_clk), .req(da_en), .rom(da_rom), .write(da_write), .addr(da_addr), .wdata(da_wdata),
+        .rdata(da_rdata), .valid(da_valid), .misses(misses),
+        .ui_clk(ui_clk), .ui_rst(ui_rst), .rom_base(g_rom_base), .rom_mask(g_rom_mask), .ram_base(g_ram_base), .ram_mask(g_ram_mask),
+        .flush(flush), .busy(cache_busy),
+        .c_addr(c_addr), .c_cmd(c_cmd), .c_en(c_en), .c_rdy(c_rdy), .c_wdf_data(c_wdf_data), .c_wdf_mask(c_wdf_mask),
+        .c_wdf_wren(c_wdf_wren), .c_wdf_rdy(c_wdf_rdy), .c_rd_data(c_rd_data), .c_rd_valid(c_rd_valid)
+    );
+
     // ---------------------------------------------------------------- the picture: four RGB565 buffers in the DDR2 through the port e_*
-    ddt_pixw #(.COLS(352), .LINES(200)) pixw (
-        .sys_clk(mclk), .sys_rst(video_rst), .dotst(dotst), .rgb565(rgb565), .hblank(hblank), .vblank(vblank),
+    wire        v_dotst, v_hb, v_vb;
+    wire [15:0] v_rgb;
+    gb_video video (
+        .clk(gb_clk), .rst(~gb_locked), .machine_rst(gb_rst), .enable(gb_enable),
+        .valid(px_valid), .pixel(px), .hblank(ppu_hb), .vblank(ppu_vb), .lcd_on(lcd_on),
+        .dmg_color({dmg_isbg, dmg_pi, dmg_shade}), .cgb(g_cgb), .correct(g_correct), .dmg_pal(g_pal), .off_colour(g_off),
+        .dotst(v_dotst), .rgb565(v_rgb), .hb(v_hb), .vb(v_vb)
+    );
+    reg vb_q = 1'b1;
+    always @(posedge gb_clk) if (v_dotst) begin
+        vb_q <= v_vb;
+        if (v_vb && !vb_q) frames <= frames + 32'd1;
+    end
+    ddt_pixw #(.COLS(160), .LINES(144)) pixw (
+        .sys_clk(gb_clk), .sys_rst(~gb_locked), .dotst(v_dotst), .rgb565(v_rgb), .hblank(v_hb), .vblank(v_vb),
         .quiet(), .frame_tgl(), .latest(fb_latest), .seq(fb_seq), .overruns(fb_over), .lines_out(), .e_acc(), .ui_dbg(),
         .fb_base(fb_base), .fb_stride(fb_stride),
         .ui_clk(ui_clk), .ui_rst(ui_rst), .e_addr(e_addr), .e_cmd(e_cmd), .e_en(e_en), .e_rdy(e_rdy),
         .e_wdf_data(e_wdf_data), .e_wdf_mask(e_wdf_mask), .e_wdf_wren(e_wdf_wren)
     );
+
+    // ---------------------------------------------------------------- the sound: 16 bit at 48 kHz of gb_clk to the host's mclk
+    // The filter holds its output between `valid` pulses (about 175 gb_clk) and updates it two clocks after one; the toggle crosses four
+    // clocks after the pulse, so the value mclk takes on the toggle is the new one and stays for the rest of the period.
+    reg  [3:0]  au_d = 4'd0;
+    reg         au_tgl = 1'b0;
+    always @(posedge gb_clk) begin
+        au_d <= {au_d[2:0], au_valid};
+        if (au_d[3]) au_tgl <= ~au_tgl;
+    end
+    (* ASYNC_REG = "TRUE" *) reg [2:0] au_s = 3'd0;
+    reg  signed [23:0] aud_l = 24'sd0, aud_r = 24'sd0;
+    always @(posedge mclk) begin
+        au_s <= {au_s[1:0], au_tgl};
+        if (au_s[2] ^ au_s[1]) begin
+            aud_l <= {au_l, 8'd0};
+            aud_r <= {au_r, 8'd0};
+        end
+        if (mclk_rst) begin aud_l <= 24'sd0; aud_r <= 24'sd0; end
+    end
+    assign audio_l = aud_l;
+    assign audio_r = aud_r;
 
     // ---------------------------------------------------------------- the raster the host's scaler locks to
     // 504 dots of 4 sys_clk, 312 lines, colour 0; not tied to the picture, never stops (MultiCore's null, NES, ZX and DDT cores)
@@ -362,14 +512,6 @@ module layer2_gameboy (
     assign ap_addr = 16'd0;
     assign ap_req = 1'b0;
     assign ap_wdata = 8'd0;
-    assign audio_l = 24'sd0;
-    assign audio_r = 24'sd0;
-    assign c_addr = 27'd0;
-    assign c_cmd = 3'd0;
-    assign c_en = 1'b0;
-    assign c_wdf_data = 128'd0;
-    assign c_wdf_mask = 16'd0;
-    assign c_wdf_wren = 1'b0;
     assign cart_active = 1'b0;
     assign cram_rdata = 4'd0;
     assign d7ff_data = 8'd0;

@@ -1,0 +1,403 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// The code of the Game Boy core (the library `gameboy` of app/sdk.toml, the hooks desc.toml names). docs/specs/gameboy.md is the spec.
+//   gb.load PATH     a cartridge file (.gb, .gbc): the header picks Game Boy Color mode and the mapper (D1, D2); the ROM goes to the DDR2 at
+//                    0x01000000, the cartridge RAM to 0x01800000 from saves/<name>.sav; the boot ROM (D7); the machine runs
+//   gb.poll          every 100 ms: a cartridge RAM write marks the save file (the base's write-back service writes it, the setting
+//                    "Save Changed Cartridge"); the MBC3 clock is read for the save
+//   gb.palette N     the black-and-white palette (D6): 0 grey, 1 green
+//   gb.boot N        the boot (D7): 0 SameBoy's with its animation, 1 SameBoy's fast one; the user's own files in roms/ win
+//   gb.cartridge     state: the cartridge's file name
+//   gb.clock         state: what the cartridge clock (MBC3) did while the C64U was off
+// The save file is the common one: the RAM image, for a cartridge with a clock the 48 bytes of VBA-M / BGB behind it (the clock now and its
+// latched copy, five 32-bit words each, then the time of writing as a 64-bit Unix time). Without the wall clock (D11) the clock stood still.
+// Registers: drvtab.h from gateware.toml (DRV_<block>_<property>_ADDR), relative to the core window; the layout is rtl/gb_regs.v's.
+#include <stddef.h>
+#include <stdint.h>
+#include "libapi.h"
+#include "libfmt.h"
+#include "core_hooks.h"
+#include "drvtab.h"
+#include "gb_bootroms.h"
+
+namespace {
+
+const LibApi *g_api;
+
+enum : uint32_t {
+    ROM_OFF = 0x000000, RAM_OFF = 0x800000,            // DDR2 window offsets (0x01000000 + off)
+    ROM_MAX = 8u << 20, RAM_MAX = 128u << 10, RTC_BYTES = 48,
+    MBC_NONE = 0, MBC1 = 1, MBC2 = 2, MBC3 = 3, MBC5 = 4,
+};
+
+struct Cart {
+    bool loaded, cgb, ram, rtc, battery;
+    uint8_t mbc;
+    uint32_t rom_size, ram_size;
+    char name[96];                                      // the file name without its folder
+    char save[300];                                     // saves/<name>.sav, empty: no save file
+};
+Cart g_cart;
+int g_boot = 0;                                         // gb.boot
+uint32_t g_ram_writes;                                  // RAM_WRITES at the last poll
+uint8_t g_rtc_now[5], g_rtc_lat[5];                     // the clock at the last poll (the writer runs without the lock)
+bool g_wb;                                              // the save file is registered with the write-back service
+bool g_hinted;
+char g_clock_note[80] = "No cartridge clock";
+uint8_t g_buf[32768];
+
+uint32_t reg(uint32_t addr) { return addr - DRV_ident_ADDR; }
+uint8_t rd8(uint32_t addr, uint32_t i = 0) { return g_api->io->rd(reg(addr) + i); }
+void wr8(uint32_t addr, uint8_t v, uint32_t i = 0) { g_api->io->wr(reg(addr) + i, v); }
+uint32_t rd32(uint32_t addr)
+{
+    uint32_t v = 0;
+    for (int i = 3; i >= 0; i--) v = (v << 8) | rd8(addr, (uint32_t)i);
+    return v;
+}
+void wr32(uint32_t addr, uint32_t v)
+{
+    for (uint32_t i = 0; i < 4; i++) wr8(addr, (uint8_t)(v >> (8 * i)), i);
+}
+
+int fail(OpOut &o, const char *why, const char *what = nullptr)
+{
+    int p = 0;
+    str_add(o.msg, o.msglen, &p, why);
+    if (what) str_add(o.msg, o.msglen, &p, what);
+    return OPE_FAILED;
+}
+
+// ---------------------------------------------------------------- the wall clock as Unix time (the C64U's local time; 0: none)
+int64_t days_from_civil(int y, unsigned m, unsigned d)
+{
+    y -= m <= 2;
+    const int64_t era = (y >= 0 ? y : y - 399) / 400;
+    const unsigned yoe = (unsigned)(y - era * 400);
+    const unsigned doy = (153 * (m + (m > 2 ? -3 : 9)) + 2) / 5 + d - 1;
+    const unsigned doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    return era * 146097 + (int64_t)doe - 719468;
+}
+uint64_t now_unix()
+{
+    uint8_t t[6];
+    if (!g_api->sys->wall_time(t)) return 0;
+    return (uint64_t)(days_from_civil(2000 + t[0], t[1], t[2]) * 86400 + t[3] * 3600 + t[4] * 60 + t[5]);
+}
+
+// ---------------------------------------------------------------- the MBC3 clock: 5 bytes {seconds, minutes, hours, days[7:0], b0 days[8] b6 halt b7 carry}
+void rtc_read(bool latched, uint8_t r[5])
+{
+    wr8(DRV_gb_rtc_cmd_ADDR, latched ? 1 : 0);
+    g_api->sys->delay_us(2);
+    for (uint32_t i = 0; i < 5; i++) r[i] = rd8(DRV_gb_rtc_ADDR, i);
+}
+void rtc_write(bool latched, const uint8_t r[5])
+{
+    for (uint32_t i = 0; i < 5; i++) wr8(DRV_gb_rtc_w_ADDR, r[i], i);
+    wr8(DRV_gb_rtc_cmd_ADDR, (latched ? 1 : 0) | 2);
+    g_api->sys->delay_us(2);
+    wr8(DRV_gb_rtc_cmd_ADDR, 0);
+}
+// the clock advanced by `secs` (not while halted); past day 511 the carry is set and the days wrap
+void rtc_advance(uint8_t r[5], uint64_t secs)
+{
+    if (r[4] & 0x40) return;
+    uint64_t days = r[3] | (uint64_t)(r[4] & 1) << 8;
+    uint64_t t = r[0] % 60 + (uint64_t)(r[1] % 60) * 60 + (uint64_t)(r[2] % 24) * 3600 + days * 86400 + secs;
+    r[0] = (uint8_t)(t % 60); r[1] = (uint8_t)(t / 60 % 60); r[2] = (uint8_t)(t / 3600 % 24);
+    days = t / 86400;
+    if (days > 511) r[4] |= 0x80;
+    days &= 511;
+    r[3] = (uint8_t)days;
+    r[4] = (uint8_t)((r[4] & 0xC0) | (days >> 8));
+}
+void put32(uint8_t *p, uint32_t v) { for (int i = 0; i < 4; i++) p[i] = (uint8_t)(v >> (8 * i)); }
+uint32_t get32(const uint8_t *p) { return p[0] | p[1] << 8 | p[2] << 16 | (uint32_t)p[3] << 24; }
+
+// ---------------------------------------------------------------- the save file through the write-back service
+// The writer: the RAM image from the DDR2, then the clock as the last poll read it, stamped with the time of that poll's wall clock.
+uint64_t g_rtc_stamp;
+int writer(void *, SvcWbFile *, SvcWbFile *out, const SvcWbDirty *, char *msg, int msglen)
+{
+    for (uint32_t off = 0; off < g_cart.ram_size; off += sizeof g_buf) {
+        const uint32_t n = g_cart.ram_size - off < sizeof g_buf ? g_cart.ram_size - off : (uint32_t)sizeof g_buf;
+        g_api->io->ddr_read(RAM_OFF + off, g_buf, n);
+        if (!g_api->wb->file_write(out, off, g_buf, n)) {
+            int p = 0;
+            str_add(msg, msglen, &p, "The save file could not be written");
+            return 1;
+        }
+    }
+    if (g_cart.rtc) {
+        uint8_t t[RTC_BYTES] = {};
+        for (int i = 0; i < 5; i++) { put32(t + 4 * i, g_rtc_now[i]); put32(t + 20 + 4 * i, g_rtc_lat[i]); }
+        put32(t + 40, (uint32_t)g_rtc_stamp);
+        put32(t + 44, (uint32_t)(g_rtc_stamp >> 32));
+        if (!g_api->wb->file_write(out, g_cart.ram_size, t, RTC_BYTES)) {
+            int p = 0;
+            str_add(msg, msglen, &p, "The save file's clock could not be written");
+            return 1;
+        }
+    }
+    return 0;
+}
+
+// ---------------------------------------------------------------- the boot ROM (D7): the user's file in roms/ over SameBoy's
+void boot_put(uint32_t at, const uint8_t *b, uint32_t n)
+{
+    wr8(DRV_gb_boot_addr_ADDR, (uint8_t)at, 0);
+    wr8(DRV_gb_boot_addr_ADDR, (uint8_t)(at >> 8), 1);
+    for (uint32_t i = 0; i < n; i++) wr8(DRV_gb_boot_data_ADDR, b[i]);
+}
+void boot_load()
+{
+    char dir[200], path[260];
+    const bool have = g_api->ctx && g_api->ctx->core_folder("roms", dir, sizeof dir);
+    static uint8_t own[2304];
+    struct { const char *file; uint32_t at, n; const uint8_t *ours; } parts[2] = {
+        { "/dmg_boot.bin", 0, 256, gb_boot_dmg },
+        { "/cgb_boot.bin", 256, 2304, g_boot ? gb_boot_cgb_fast : gb_boot_cgb },
+    };
+    for (auto &pt : parts) {
+        int p = 0;
+        str_add(path, sizeof path, &p, dir);
+        str_add(path, sizeof path, &p, pt.file);
+        if (have && g_api->fs->load(path, own, pt.n) == (int)pt.n) boot_put(pt.at, own, pt.n);
+        else boot_put(pt.at, pt.ours, pt.n);
+    }
+}
+
+// ---------------------------------------------------------------- gb.load
+bool header(const uint8_t *h, Cart &c, OpOut &o)
+{
+    const uint8_t type = h[0x147];
+    c.mbc = MBC_NONE; c.ram = c.rtc = c.battery = false;
+    switch (type) {
+    case 0x00: break;
+    case 0x08: c.ram = true; break;
+    case 0x09: c.ram = c.battery = true; break;
+    case 0x01: c.mbc = MBC1; break;
+    case 0x02: c.mbc = MBC1; c.ram = true; break;
+    case 0x03: c.mbc = MBC1; c.ram = c.battery = true; break;
+    case 0x05: c.mbc = MBC2; c.ram = true; break;
+    case 0x06: c.mbc = MBC2; c.ram = c.battery = true; break;
+    case 0x0F: c.mbc = MBC3; c.rtc = c.battery = true; break;
+    case 0x10: c.mbc = MBC3; c.rtc = c.ram = c.battery = true; break;
+    case 0x11: c.mbc = MBC3; break;
+    case 0x12: c.mbc = MBC3; c.ram = true; break;
+    case 0x13: c.mbc = MBC3; c.ram = c.battery = true; break;
+    case 0x19: case 0x1C: c.mbc = MBC5; break;
+    case 0x1A: case 0x1D: c.mbc = MBC5; c.ram = true; break;
+    case 0x1B: case 0x1E: c.mbc = MBC5; c.ram = c.battery = true; break;
+    default: {
+        int p = 0;
+        str_add(o.msg, o.msglen, &p, "This cartridge's mapper is not supported (header byte 0x147 = 0x");
+        str_hex(o.msg, o.msglen, &p, type, 2);
+        str_add(o.msg, o.msglen, &p, "): MBC1, MBC2, MBC3 and MBC5 are");
+        return false;
+    }
+    }
+    static const uint32_t ram_sizes[6] = { 0, 2048, 8192, 32768, 131072, 65536 };
+    c.ram_size = 0;
+    if (c.mbc == MBC2) c.ram_size = 512;
+    else if (c.ram) c.ram_size = h[0x149] < 6 && ram_sizes[h[0x149]] ? ram_sizes[h[0x149]] : 8192;
+    c.cgb = (h[0x143] & 0x80) != 0;
+    return true;
+}
+
+int op_load(CoreCtx *, const OpArgs &a, OpOut &o)
+{
+    if (!g_api->io || !g_api->fs) return fail(o, "No register window or file service");
+    const char *path = a.s(0);
+    SvcFile *f = g_api->fs->open(path, false);
+    if (!f) return fail(o, "Cannot open ", path);
+    const uint64_t size = g_api->fs->fsize(f);
+    Cart c = {};
+    if (size < 0x150 || size > ROM_MAX) { g_api->fs->close(f); return fail(o, "Not a Game Boy cartridge file (size)"); }
+    if (!g_api->fs->read(f, 0, g_buf, 0x150)) { g_api->fs->close(f); return fail(o, "Cannot read ", path); }
+    if (!header(g_buf, c, o)) { g_api->fs->close(f); return OPE_FAILED; }
+    c.rom_size = 0x8000;
+    while (c.rom_size < size) c.rom_size <<= 1;
+
+    // the old cartridge's save goes out before its RAM image is overwritten (setting Auto; Ask and Off drop it, as the base's own media)
+    if (g_wb) { g_api->wb->unregister_medium(); g_wb = false; }
+    wr8(DRV_gb_ctrl_ADDR, 0);                                   // held in reset
+    g_cart.loaded = false;
+
+    // the ROM, then 0xFF up to the power of two the mapper masks with
+    for (uint32_t off = 0; off < c.rom_size; off += sizeof g_buf) {
+        const uint32_t n = (uint32_t)sizeof g_buf;
+        uint32_t k = off < size ? (uint32_t)(size - off < n ? size - off : n) : 0;
+        if (k && !g_api->fs->read(f, off, g_buf, k)) { g_api->fs->close(f); return fail(o, "Cannot read ", path); }
+        for (uint32_t i = k; i < n; i++) g_buf[i] = 0xFF;
+        g_api->io->ddr_write(ROM_OFF + off, g_buf, n);
+    }
+    g_api->fs->close(f);
+
+    // the name, and the save file beside the core: saves/<name>.sav
+    const char *base = path;
+    for (const char *s = path; *s; s++) if (*s == '/') base = s + 1;
+    int p = 0;
+    str_add(c.name, sizeof c.name, &p, base);
+    c.save[0] = 0;
+    char dir[200];
+    if (c.battery && g_api->ctx && g_api->ctx->core_folder("saves", dir, sizeof dir)) {
+        int q = 0;
+        str_add(c.save, sizeof c.save, &q, dir);
+        str_add(c.save, sizeof c.save, &q, "/");
+        int stem = q;
+        str_add(c.save, sizeof c.save, &q, base);
+        for (int i = q - 1; i > stem; i--) if (c.save[i] == '.') { c.save[i] = 0; q = i; break; }
+        str_add(c.save, sizeof c.save, &q, ".sav");
+    }
+
+    // the cartridge RAM: the save file, else 0xFF; the clock from the save's tail, advanced by the time the C64U was off
+    uint8_t rtc_now[5] = {}, rtc_lat[5] = {};
+    uint64_t stamp = 0;
+    bool have_rtc = false;
+    for (uint32_t off = 0; off < c.ram_size; off += sizeof g_buf) {
+        const uint32_t n = c.ram_size - off < sizeof g_buf ? c.ram_size - off : (uint32_t)sizeof g_buf;
+        for (uint32_t i = 0; i < n; i++) g_buf[i] = 0xFF;
+        g_api->io->ddr_write(RAM_OFF + off, g_buf, n);
+    }
+    SvcFile *s = c.save[0] ? g_api->fs->open(c.save, false) : nullptr;
+    if (s) {
+        const uint64_t ss = g_api->fs->fsize(s);
+        for (uint32_t off = 0; off < c.ram_size && off < ss; off += sizeof g_buf) {
+            uint32_t n = c.ram_size - off < sizeof g_buf ? c.ram_size - off : (uint32_t)sizeof g_buf;
+            if (ss - off < n) n = (uint32_t)(ss - off);
+            if (g_api->fs->read(s, off, g_buf, n)) g_api->io->ddr_write(RAM_OFF + off, g_buf, n);
+        }
+        uint8_t t[RTC_BYTES];
+        if (c.rtc && ss >= c.ram_size + RTC_BYTES && g_api->fs->read(s, c.ram_size, t, RTC_BYTES)) {
+            for (int i = 0; i < 5; i++) { rtc_now[i] = (uint8_t)get32(t + 4 * i); rtc_lat[i] = (uint8_t)get32(t + 20 + 4 * i); }
+            stamp = get32(t + 40) | (uint64_t)get32(t + 44) << 32;
+            have_rtc = true;
+        }
+        g_api->fs->close(s);
+    }
+    if (c.rtc) {
+        const uint64_t now = now_unix();
+        int q = 0;
+        g_clock_note[0] = 0;
+        if (!have_rtc) str_add(g_clock_note, sizeof g_clock_note, &q, "Cartridge clock starts at 0");
+        else if (!now) str_add(g_clock_note, sizeof g_clock_note, &q, "No wall clock: the cartridge clock stood still while off");
+        else if (!stamp || now < stamp) str_add(g_clock_note, sizeof g_clock_note, &q, "The save has no time: the cartridge clock stood still");
+        else {
+            rtc_advance(rtc_now, now - stamp);
+            str_add(g_clock_note, sizeof g_clock_note, &q, "Cartridge clock advanced by the time off");
+        }
+    } else {
+        int q = 0;
+        g_clock_note[0] = 0;
+        str_add(g_clock_note, sizeof g_clock_note, &q, "No cartridge clock");
+    }
+
+    // the machine's configuration, an empty cache, the boot ROM, the clock, then run
+    wr32(DRV_gb_rom_base_ADDR, 0x01000000 + ROM_OFF);
+    wr32(DRV_gb_rom_mask_ADDR, c.rom_size - 1);
+    wr32(DRV_gb_ram_base_ADDR, 0x01000000 + RAM_OFF);
+    wr32(DRV_gb_ram_mask_ADDR, c.ram_size ? c.ram_size - 1 : 0);
+    const uint8_t cfg = (uint8_t)((c.cgb ? 2 : 0) | (c.ram_size ? 4 : 0) | (c.rtc ? 8 : 0) | (c.mbc << 4));
+    wr8(DRV_gb_ctrl_ADDR, cfg);
+    wr8(DRV_gb_cache_ADDR, 1);
+    for (int i = 0; i < 1000 && (rd8(DRV_gb_cache_ADDR) & 1); i++) g_api->sys->delay_us(10);
+    if (rd8(DRV_gb_cache_ADDR) & 1) return fail(o, "The cartridge cache does not clear");
+    g_cart = c;
+    g_cart.loaded = true;
+    boot_load();
+    if (c.rtc) { rtc_write(false, rtc_now); rtc_write(true, rtc_lat); }
+    g_ram_writes = rd32(DRV_gb_ram_writes_ADDR);
+    for (int i = 0; i < 5; i++) { g_rtc_now[i] = rtc_now[i]; g_rtc_lat[i] = rtc_lat[i]; }
+    g_rtc_stamp = now_unix();
+    wr8(DRV_gb_ctrl_ADDR, cfg | 1);
+
+    if (c.save[0] && g_api->wb) {
+        SvcWbMedium m = { (uint32_t)sizeof(SvcWbMedium), c.save, c.name, writer, nullptr, true, nullptr };
+        g_wb = g_api->wb->register_medium(&m) == SVCWB_OK;
+    }
+    if (g_api->ctx) g_api->ctx->mount_notify("Cartridge");
+    int q = 0;
+    str_add(o.msg, o.msglen, &q, c.cgb ? "Game Boy Color: " : "Game Boy: ");
+    str_add(o.msg, o.msglen, &q, c.name);
+    return OPE_OK;
+}
+
+// ---------------------------------------------------------------- gb.poll
+int op_poll(CoreCtx *, const OpArgs &, OpOut &)
+{
+    if (!g_api->io) return OPE_OK;
+    if (!g_cart.loaded) {
+        if (!g_hinted && g_api->ctx) g_hinted = g_api->ctx->notice("Choose a .gb or .gbc file in Library (F3)", true);
+        return OPE_OK;
+    }
+    const uint32_t w = rd32(DRV_gb_ram_writes_ADDR);
+    const bool changed = w != g_ram_writes;
+    if (changed) g_ram_writes = w;
+    if (g_cart.rtc) {
+        rtc_read(false, g_rtc_now);
+        rtc_read(true, g_rtc_lat);
+        g_rtc_stamp = now_unix();
+    }
+    if (changed && g_wb) g_api->wb->mark(0, g_cart.ram_size);
+    return OPE_OK;
+}
+
+// ---------------------------------------------------------------- the settings
+// RGB565 of {isBg, palette, shade}: shade 3 is white (Game Bub's dmgColor); background and both sprite palettes alike
+const uint16_t PAL_GREY[4] = { 0x0000, 0x52AA, 0xAD55, 0xFFFF };
+const uint16_t PAL_GREEN[4] = { 0x09C1, 0x3306, 0x8D61, 0x9DE1 };     // #0F380F #306230 #8BAC0F #9BBC0F
+const ArgSpec value_args[] = { ARG_INT("value", 0, 1) };
+int op_palette(CoreCtx *, const OpArgs &a, OpOut &)
+{
+    if (!g_api->io) return OPE_OK;
+    const uint16_t *pal = a.i(0) ? PAL_GREEN : PAL_GREY;
+    for (uint32_t i = 0; i < 16; i++) {
+        wr8(DRV_gb_dmg_pal_ADDR, (uint8_t)pal[i & 3], 2 * i);
+        wr8(DRV_gb_dmg_pal_ADDR, (uint8_t)(pal[i & 3] >> 8), 2 * i + 1);
+    }
+    wr8(DRV_gb_off_colour_ADDR, (uint8_t)pal[3], 0);
+    wr8(DRV_gb_off_colour_ADDR, (uint8_t)(pal[3] >> 8), 1);
+    return OPE_OK;
+}
+int op_boot(CoreCtx *, const OpArgs &a, OpOut &)
+{
+    g_boot = a.i(0);
+    if (g_api->io && !(rd8(DRV_gb_ctrl_ADDR) & 1)) boot_load();        // the machine runs: the next cartridge or reset takes it
+    return OPE_OK;
+}
+
+// ---------------------------------------------------------------- states, hooks, the record
+const char *st_cartridge(CoreCtx *) { return g_cart.loaded ? g_cart.name : ""; }
+const char *st_clock(CoreCtx *) { return g_clock_note; }
+
+// init runs at every start, cold reset and reload while the base holds the machine: the boot ROM as the setting and roms/ say
+int hook_init(char *, int) { if (g_api->io && g_cart.loaded) boot_load(); return 0; }
+int hook_done(char *, int) { return 0; }
+
+const ArgSpec load_args[] = { ARG_PATH("path") };
+const LibOpDecl ops[] = {
+    { "gb.load", load_args, 1, op_load },
+    { "gb.poll", nullptr, 0, op_poll },
+    { "gb.palette", value_args, 1, op_palette },
+    { "gb.boot", value_args, 1, op_boot },
+};
+const LibStateDecl states[] = { { "gb.cartridge", st_cartridge }, { "gb.clock", st_clock } };
+const CoreHooks hooks = { offsetof(CoreHooks, start), hook_init, hook_done, 0, 0, 0, 0 };
+const LibExportDecl exports[] = { { "corehooks", 1, &hooks, (uint32_t)offsetof(CoreHooks, start) } };
+
+}  // namespace
+
+extern "C" int gameboy_register(const LibApi *api, LibRecord *out)
+{
+    if (api->abi_major != U2A_ABI_MAJOR) return 1;
+    g_api = api;
+    out->ops = ops;
+    out->nops = (int)(sizeof ops / sizeof ops[0]);
+    out->states = states;
+    out->nstates = (int)(sizeof states / sizeof states[0]);
+    out->poll = { "gb.poll", 100, false };
+    out->export_list = exports;
+    out->nexport_list = 1;
+    return 0;
+}

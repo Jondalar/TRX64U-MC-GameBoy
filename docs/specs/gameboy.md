@@ -1,6 +1,8 @@
 # Spec: Game Boy and Game Boy Color core (`cores/gameboy/`)
 
-**Status:** decided with Alex 2026-12-10, nothing of the machine built. `cores/gameboy/` is still the example core's copy.
+**Status:** built, not yet routed or on the board (2026-12-10): `chisel/` (Game Bub vendored, our top with its audio filter),
+`layer2_gameboy.v` with `rtl/gb_*.v`, the app `app/lib/gameboy.cc`; `sim/run.sh` passes acid2 on the board's path. Open: Vivado (S3), S5,
+S8, S9, savestates (S11), the board (S12), the Mooneye question (section 1).
 **Replaces:** TRX64U MultiCore T173 (`docs/specs/T173-gameboy-core.md` there, PROPOSED 2026-11-05). T173 planned a DFX core in `pb_l2`
 and the MiSTer machine; both are void: from 0.4.x every core is a large core (MultiCore ADR-0065, `docs/upstream/multicore/adr-0065-large-cores-only.md`),
 and the source is Game Bub. T173's measurements of the Game Boy itself (memories, clocks, cartridge header) still hold and are not repeated here.
@@ -15,9 +17,35 @@ Source: [Game Bub](https://github.com/elipsitz/gamebub), read at `db5a26e9` (202
 `fpga/framework/LICENSE` grants CERN-OHL-W-2.0 to a core that uses the Game Bub framework unmodified through its documented interfaces.
 Game Bub runs on an XC7A100T; its size on the XC7A50T beside the host is not measured.
 
-Read so far, nothing else: `BootRom.scala` maps an externally stored boot ROM at `0x0000-0x00FF` and, in CGB mode, `0x0200-0x08FF` while
-mapped (the original's map). Not read yet: the clocking (`Clocker.scala`), the cartridge interface and its latency tolerance, the picture
-and audio outputs, the generated Verilog's size.
+Measured (code read, generated, run; 2026-12-10):
+
+- **Size** (yosys `synth_xilinx`, the machine with MBC1/2/3/5, without boot ROM and cache): 4,761 LUT, 2,417 FF, 12 RAMB36 (WRAM 32 KiB,
+  VRAM 16 KiB), 2 DSP. Host + example core routed: 13,097 LUT, 26.5 of 75 block RAM tiles.
+- **Clock:** one clock, Game Bub's 8 MHz with enables (`Clocker.scala`). Ours: the free fifth MMCM from `cpu_clk`, 100 MHz x 58.5 / 7 /
+  99.625 = 8.388600 MHz (-0.9 ppm); the MBC3 clock counts it (`chisel/generate.sh` CLOCK_HZ).
+- **Cartridge:** a request/answer port; a late answer holds the whole machine (`stall`), so any latency works. The deadline is 7 clocks
+  in single speed, 3 in double speed and for HDMA. `rtl/gb_cartmem.v` answers a hit in 2 clocks.
+- **Boot:** the machine always runs a boot ROM (`Cpu.scala` starts at 0 with zeroed registers; `skipBootrom` does not work). D7's fast
+  boot is therefore SameBoy's `cgb_boot_fast.bin`, not a skip.
+- **Savestates:** Game Bub has none. D9 means building them: every register of CPU, PPU, APU, timer, DMA and mapper readable and
+  writable, plus WRAM/VRAM/OAM/HRAM through their ports.
+- **Picture:** a pixel strobe (`ppu.valid`, 160 a line, not at fixed dot positions), `hblank`/`vblank` levels, CGB 15-bit colour; DMG as
+  `dmgColor` {isBg, palette, shade} with the shade inverted (3 = white).
+- **Sound:** `apu.left/right` SInt(10), a new value every clock, no sample strobe. Ours: Game Bub's own `lib/audio` filter chain
+  (CIC, FIR, interpolation, DC block) in `TrxGameboy` to 16 bit at 48 kHz, handed to `mclk` by a toggle.
+- **Registers:** block `gb` in `app/gateware.toml` (0x101A0100-0x101A017F, `rtl/gb_regs.v`); the SDK's `rtl_check.py check` finds all
+  38 properties of the core in the RTL.
+- **Open (Alex):** S2 asks for Mooneye's accepted set. Game Bub's timing fails 58 of 99; meeting S2 means reworking Game Bub's CPU, timer
+  and PPU timing. Until decided the baseline in `sim/mooneye.expect` stands in for S2.
+
+Bench results (`sim/run.sh`, SameBoy boot ROMs):
+
+- dmg-acid2 and cgb-acid2: equal to the reference pixel for pixel, on the ideal memory and through `gb_cartmem` with a DDR2 model of
+  293-693 ns latency (300 frames: 323 / 419 line fetches, the machine held 0.004 % of its clocks).
+- Mooneye: Game Bub fails most of the cycle-timing tests (CPU access timing, timer, OAM DMA timing, PPU interrupt timing) in its own
+  form; the same with 4 MHz clocking and with the original boot ROM, so it is the machine, not our wiring. `sim/mooneye.expect` holds the
+  result of every test as the baseline; a change is a regression or an improvement, never silent.
+- Game Bub's MBC1 used BANK2 as the RAM bank in mode 0 as well (Mooneye `mbc1/ram_256kb`, `bits_mode`); fixed in `chisel/src/trx/TrxMbc1.scala`.
 
 ## 2. Decisions (Alex, 2026-12-10)
 
@@ -27,7 +55,7 @@ and audio outputs, the generated Verilog's size.
 | D2 | Mappers: MBC1, MBC2, MBC3 with its clock, MBC5. No other mapper (Alex: "I want to play cartridge ROMs, not exotic hardware") |
 | D3 | Super Game Boy: later, not in v1 |
 | D4 | Large core (ADR-0065); T173's DFX question is void |
-| D5 | Colour Game Boy colours: a menu setting "corrected" (default) / "raw"; the correction computed (DSP), not a 96 KiB table |
+| D5 | Colour Game Boy colours: a menu setting "corrected" (default) / "raw"; the correction computed in logic, not a 96 KiB table |
 | D6 | Black-and-white games: a menu setting "grey" (default) / "green" |
 | D7 | Boot: the SameBoy boot ROMs (MIT) built in, with their animation by default; a menu setting for fast boot; the user's original boot ROM file in the core folder's `roms/` replaces it when present |
 | D8 | Input: a USB gamepad first (the SDK's pad map, default map in the menu record, "Map buttons" in the menu); fallback: joystick in either port = D-pad + A, Space = B, F3 = Select, F1 = Start |

@@ -7,8 +7,8 @@ One line per item; details in the specs and the history below.
 | 0 | Example path end to end with both cores as `new_core.py` made them: GitHub pipeline, builder row, pre-release `.cor`, board | pipeline green, pre-releases out; board test open |
 | 0.1 | Builder row in `trx64mc-builder` for this repository (the MultiCore session adds it) | done 2026-12-10; host `builder` set |
 | 0.2 | CoreExample audit findings to upstream ([docs/coreexample-audit.md](docs/coreexample-audit.md)) | checked against v0.1.2: all fixed or stated except A6 (partly) and A18 (open) |
-| 1 | `gameboy`: Game Bub vendored + generated, machine on an ideal memory (spec S1, S2, S6) | open |
-| 2 | `gameboy`: cartridge in DDR2, mappers, picture, sound, input, saves, clock (S3-S10) | open |
+| 1 | `gameboy`: Game Bub vendored + generated, machine on an ideal memory (spec S1, S2, S6) | done 2026-12-10: acid2 pixel-exact, Mooneye baseline |
+| 2 | `gameboy`: cartridge in DDR2, mappers, picture, sound, input, saves, clock (S3-S10) | built 2026-12-10, not yet routed: Vivado (S3), S5 bank test, S8 sound, S9 pad bench open |
 | 3 | `gameboy`: savestates (S11) | open |
 | 4 | `gameboy`: board session (S12) | open |
 | 5 | `gba`: fit gate G1 | open |
@@ -26,3 +26,9 @@ not a fork: an owner cannot fork his own repository).
   merged CoreExample `v0.1.2`, host `builder`, approvers = Alex's account.
 - 2026-12-10: run 48649717132 green: the builder built both entries (WNS +0.330 / +0.106 ns), emulator round green, pre-releases
   `gameboy-02f99504`, `gba-02f99504`. Baseline host + example core: 13,097 LUT, 26.5 block RAM tiles, 33 DSP.
+- 2026-12-10: Game Bub's `gameboy` package vendored (`chisel/`), our top `TrxGameboy`, Verilog generated (`rtl/gamebub_gb.sv`, 4,761 LUT
+  by yosys); SameBoy boot ROMs built in; bench `sim/run.sh`: acid2 equal to the references, also through the cache and a DDR2 model;
+  Mooneye baseline (Game Bub fails most cycle-timing tests); Game Bub's MBC1 RAM bank in mode 0 fixed (`TrxMbc1`).
+- 2026-12-10: `layer2_gameboy.v` drives the machine: own MMCM (8.388600 MHz), `gb_regs` (block `gb`, `rtl_check` agrees), cache on `c_*`,
+  `gb_video` (LCD-off frame, colour correction, DMG palette) into `ddt_pixw`, Game Bub's audio filter to 48 kHz, `gb_pad`. App `gameboy.cc`:
+  load, header, boot ROM choice, save file through the write-back service with the MBC3 clock, palette. acid2 pixel-exact on the board's path.

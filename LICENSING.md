@@ -10,9 +10,11 @@ Files copied from elsewhere keep their own notices:
 | `blocks/gideon/` | Gideon Zweijtzer's 1541ultimate: GPL-3.0 |
 | `blocks/host/hdmi_enc/`, `blocks/icepi/` | hdl-util/hdmi: MIT or Apache-2.0 (the licence files beside them) |
 | the other files of `blocks/`, `ci/`, `tools/`, `tests/` | TRX64U MultiCore and [Jondalar/TRX64U-MC-CoreExample](https://github.com/Jondalar/TRX64U-MC-CoreExample): GPL-3.0 |
-| `cores/gameboy/`, `cores/gba/` | GPL-3.0 unless a file says otherwise |
+| `chisel/`, `cores/gameboy/rtl/gamebub_gb.sv` and every file whose header says so | Game Bub and derived from it: CERN Open Hardware Licence v2, strongly reciprocal (CERN-OHL-S-2.0, `chisel/gamebub/LICENSE-CERN-OHL-S`) |
+| `cores/gameboy/boot/*.bin` | SameBoy: MIT (`cores/gameboy/boot/LICENSE-SameBoy`) |
+| `cores/gameboy/`, `cores/gba/` otherwise | GPL-3.0 unless a file says otherwise |
 
-The machines will come from Game Bub's FPGA sources under the CERN Open Hardware Licence v2, strongly reciprocal (CERN-OHL-S-2.0); the
-rows for them come with the files ([PROVENANCE.md](PROVENANCE.md)).
+The sources of every `.cor` are this repository at the commit its pre-release names (CERN-OHL-S-2.0 asks for the source of what is
+distributed).
 
 A `.cor` holds a bitstream made with AMD Vivado from these sources and an app linked from the SDK of TRX64U MultiCore.
