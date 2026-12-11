@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: CERN-OHL-S-2.0
 # The layer2 bench of one core (l2/tb_l2.cpp): its board top and RTL as tools/build_core.sh stages them for Vivado (overrides applied),
-# against the host's side; then the control, the same top with app_pause in the machine's halt line (the board fault of 2026-12-11: black,
-# silent), which must fail. Called by cores/gameboy/sim/run.sh l2 and cores/gba/sim/run.sh l2.
+# against the host's side; then two controls, each must fail: app_pause in the machine's halt line (the board fault of 2026-12-11: black,
+# silent) and the template's example writer blocks/ddt/ddt_pixw.v in place of the core's own (rows of 352 pixels where the host reads
+# w; the board fault of 2026-12-11: noise). Called by cores/gameboy/sim/run.sh l2 and cores/gba/sim/run.sh l2.
 #
 #   l2.sh <gameboy|gba> <cache dir> <rom> [<boot file>]
 set -euo pipefail
@@ -30,6 +31,11 @@ for b in d["block"]:
         print(f'#define R_{b["name"].upper()}_{p["name"].upper()} 0x{b["address"] - 0x101A0000 + p["offset"]:03X}u')
 PY
 printf '#pragma once\n#define %s 1\n#include "Vlayer2_%s.h"\n#define VTOP Vlayer2_%s\n' "$def" "$id" "$id" > "$cache/l2top.h"
+# the picture's size as the host's layer takes it, from the core's descriptor
+python3 -I -c '
+import sys, tomllib
+v = tomllib.load(open(sys.argv[1], "rb"))["video"]
+print("#define FB_W %du\n#define FB_H %du" % (v["w"], v["h"]))' "$ROOT/cores/$id/app/desc.toml" >> "$cache/l2top.h"
 
 build() {   # build <obj dir> <layer2 file>
   verilator --cc --exe --build -O3 --x-assign fast --x-initial fast -Wno-fatal -Wno-lint -Wno-style --top-module "layer2_$id" \
@@ -48,18 +54,22 @@ else
   sed 's/^/  /' "$cache/run.log"; echo "FAIL l2 $id"; fails=1
 fi
 
-# the control: app_pause back in the halt line
-mkdir -p "$cache/mut"
-sed -E 's/^( *wire +halt = c64_halt_req \| mc_halt_s\[1\] \| machine_ctl\[1\] \| ctrl\[1\]);/\1 | app_pause;/' \
-  "$stage/cores/$id/layer2_$id.v" > "$cache/mut/layer2_$id.v"
-if cmp -s "$stage/cores/$id/layer2_$id.v" "$cache/mut/layer2_$id.v"; then
-  echo "FAIL l2 $id (control): the mutation found no halt line (the control is vacuous)"; fails=1
-else
-  build "$cache/obj_mut" "$cache/mut/layer2_$id.v"
-  if nice -n 15 "$cache/obj_mut/Vlayer2_$id" --rom "$rom" "${boot_args[@]+"${boot_args[@]}"}" > "$cache/run_mut.log" 2>&1; then
-    echo "FAIL l2 $id (control): app_pause in the halt line passes"; fails=1
-  else
-    echo "pass l2 $id (control): app_pause in the halt line fails ($(grep -c '^FAIL ' "$cache/run_mut.log") checks)"
+# a control: the staged top with one change (sed expression), must fail
+control() {   # control <name> <sed expression> <what it is>
+  local d="$cache/mut_$1"
+  mkdir -p "$d"
+  sed -E "$2" "$stage/cores/$id/layer2_$id.v" > "$d/layer2_$id.v"
+  if cmp -s "$stage/cores/$id/layer2_$id.v" "$d/layer2_$id.v"; then
+    echo "FAIL l2 $id (control $1): the change found nothing to change (the control is vacuous)"; fails=1; return
   fi
-fi
+  build "$d/obj" "$d/layer2_$id.v"
+  if nice -n 15 "$d/obj/Vlayer2_$id" --rom "$rom" "${boot_args[@]+"${boot_args[@]}"}" > "$d/run.log" 2>&1; then
+    echo "FAIL l2 $id (control $1): $3 passes"; fails=1
+  else
+    echo "pass l2 $id (control $1): $3 fails ($(grep -c '^FAIL ' "$d/run.log") checks)"
+  fi
+}
+control halt 's/^( *wire +halt = c64_halt_req \| mc_halt_s\[1\] \| machine_ctl\[1\] \| ctrl\[1\]);/\1 | app_pause;/' \
+  "app_pause in the halt line"
+control writer 's/^( *)gba?_fbw #\(/\1ddt_pixw #(/' "the template's writer (rows of 352 pixels)"
 exit $fails

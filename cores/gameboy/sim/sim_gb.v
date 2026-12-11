@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: CERN-OHL-S-2.0
 // Bench top: the machine (rtl/gamebub_gb.sv) and its boot ROM (rtl/gb_bootrom.v) on one clock. The cartridge memory, the picture and the
 // checks are tb_gb.cpp's. With CARTMEM the board's path instead: the cartridge through rtl/gb_cartmem.v, the picture through rtl/gb_video.v
-// and blocks/ddt/ddt_pixw.v into frame buffers in tb_gb.cpp's DDR2 model (ports c_* and e_* as layer2_gameboy.v wires them).
+// and rtl/gb_fbw.v into frame buffers in tb_gb.cpp's DDR2 model (ports c_* and e_* as layer2_gameboy.v wires them).
 module sim_gb (
     input  wire        clock,
     input  wire        reset,
@@ -85,7 +85,7 @@ module sim_gb (
     wire [7:0] gb_rdata = cm_rdata;
     wire       gb_valid = cm_valid;
 
-    // the picture: gb_video with the grey palette (gb_regs' reset value), ddt_pixw into four buffers from 0x01D00000, 1 MiB apart
+    // the picture: gb_video with the grey palette (gb_regs' reset value), gb_fbw into four buffers from 0x01D00000, 1 MiB apart
     wire [255:0] grey_pal;
     genvar g;
     generate for (g = 0; g < 16; g = g + 1) begin : pal
@@ -101,9 +101,9 @@ module sim_gb (
     );
     wire [2:0] e_cmd;
     wire       e_wdf_wren;
-    ddt_pixw #(.COLS(160), .LINES(144)) pixw (
+    gb_fbw #(.COLS(160), .LINES(144)) pixw (
         .sys_clk(clock), .sys_rst(reset), .dotst(v_dotst), .rgb565(v_rgb), .hblank(v_hb), .vblank(v_vb),
-        .quiet(), .frame_tgl(), .latest(fb_latest), .seq(), .overruns(fb_over), .lines_out(), .e_acc(), .ui_dbg(),
+        .latest(fb_latest), .seq(), .overruns(fb_over),
         .fb_base(32'h01D00000), .fb_stride(32'h00100000),
         .ui_clk(ui_clk), .ui_rst(ui_rst), .e_addr(e_addr), .e_cmd(e_cmd), .e_en(e_en), .e_rdy(e_rdy),
         .e_wdf_data(e_wdf_data), .e_wdf_mask(e_wdf_mask), .e_wdf_wren(e_wdf_wren)

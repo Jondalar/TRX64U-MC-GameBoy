@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: CERN-OHL-S-2.0
 # The benches of the Game Boy Advance core (spec docs/specs/gba.md G4-G10), on a laptop: Verilator and python3. The machine runs on the
-# board's path only (rtl/gba_mem.v against a DDR2 model, rtl/gba_video.v and blocks/ddt/ddt_pixw.v into the frame buffers). The test
+# board's path only (rtl/gba_mem.v against a DDR2 model, rtl/gba_video.v and rtl/gba_fbw.v into the frame buffers). The test
 # programs are jsmolka/gba-tests (MIT), fetched at a pinned commit into sim/.cache/ (not committed); each draws "All tests passed" or
 # "Failed test NNN", which check_text.py reads from the frame buffer.
 # The machine needs the original BIOS (spec D2, D7): GBA_BIOS=<file> names the user's own; without it the benches are skipped and say so.
@@ -55,10 +55,10 @@ fi
 git -C "$CACHE/gba-tests" checkout -q "$TESTS_COMMIT" || { echo "run.sh: the test programs are not at $TESTS_COMMIT (delete $CACHE/gba-tests)"; exit 2; }
 
 obj="$CACHE/obj"
-if [ ! -x "$obj/Vsim_gba" ] || [ -n "$(find "$HERE/sim_gba.v" "$HERE/tb_gba.cpp" "$CORE/rtl" "$CORE/../../blocks/ddt/ddt_pixw.v" -newer "$obj/Vsim_gba" 2>/dev/null)" ]; then
+if [ ! -x "$obj/Vsim_gba" ] || [ -n "$(find "$HERE/sim_gba.v" "$HERE/tb_gba.cpp" "$CORE/rtl" "$CORE/rtl/gba_fbw.v" -newer "$obj/Vsim_gba" 2>/dev/null)" ]; then
   verilator --cc --exe --build -O3 --x-assign fast --x-initial fast -Wno-fatal -Wno-lint -Wno-style --top-module sim_gba \
     -Mdir "$obj" "$HERE/sim_gba.v" "$CORE/rtl/gba_pad.v" "$CORE/rtl/gba_bios.v" "$CORE/rtl/gamebub_gba.sv" "$CORE/rtl/gba_mem.v" \
-    "$CORE/rtl/gba_video.v" "$CORE/../../blocks/ddt/ddt_pixw.v" "$HERE/tb_gba.cpp" \
+    "$CORE/rtl/gba_video.v" "$CORE/rtl/gba_fbw.v" "$HERE/tb_gba.cpp" \
     -CFLAGS -O2 -j "$JOBS" > "$obj.log" 2>&1 || { tail -20 "$obj.log"; echo "run.sh: the bench does not build"; exit 2; }
 fi
 
@@ -115,10 +115,10 @@ if [ "$what" = all ] || [ "$what" = mem ]; then
   # G4: the same programs through the caches and through the ideal memory must leave the same dumps; the stale-line build must not
   variant() {                                            # variant NAME DEFINE: a second bench binary in .cache/obj_NAME
     local o="$CACHE/obj_$1"
-    if [ ! -x "$o/Vsim_gba" ] || [ -n "$(find "$HERE/sim_gba.v" "$HERE/tb_gba.cpp" "$CORE/rtl" "$CORE/../../blocks/ddt/ddt_pixw.v" -newer "$o/Vsim_gba" 2>/dev/null)" ]; then
+    if [ ! -x "$o/Vsim_gba" ] || [ -n "$(find "$HERE/sim_gba.v" "$HERE/tb_gba.cpp" "$CORE/rtl" "$CORE/rtl/gba_fbw.v" -newer "$o/Vsim_gba" 2>/dev/null)" ]; then
       verilator --cc --exe --build -O3 --x-assign fast --x-initial fast -Wno-fatal -Wno-lint -Wno-style --top-module sim_gba "-D$2" \
         -Mdir "$o" "$HERE/sim_gba.v" "$CORE/rtl/gba_pad.v" "$CORE/rtl/gba_bios.v" "$CORE/rtl/gamebub_gba.sv" "$CORE/rtl/gba_mem.v" \
-        "$CORE/rtl/gba_video.v" "$CORE/../../blocks/ddt/ddt_pixw.v" "$HERE/tb_gba.cpp" \
+        "$CORE/rtl/gba_video.v" "$CORE/rtl/gba_fbw.v" "$HERE/tb_gba.cpp" \
         -CFLAGS "-O2 -D$2" -j "$JOBS" > "$o.log" 2>&1 || { tail -20 "$o.log"; echo "run.sh: the $1 bench does not build"; exit 2; }
     fi
   }

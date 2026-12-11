@@ -3,7 +3,7 @@
 # The benches of the Game Boy machine (spec docs/specs/gameboy.md S2, S4, S5, S6, S7, S8, S9), on a laptop: Verilator, wla-dx for Mooneye, rgbds for
 # the mapper bench, python3 with Pillow (the boot ROMs are in boot/). The test programs are fetched at pinned versions into sim/.cache/ (not committed).
 #
-#   cores/gameboy/sim/run.sh            all: acid2 (DMG, CGB) on the ideal memory and on the board's path (the cache, gb_video and ddt_pixw
+#   cores/gameboy/sim/run.sh            all: acid2 (DMG, CGB) on the ideal memory and on the board's path (the cache, gb_video and gb_fbw
 #                                       against a DDR2 model, the picture read back from the frame buffer), the colour correction, Mooneye
 #                                       against sim/mooneye.expect
 #   cores/gameboy/sim/run.sh acid2      only acid2
@@ -60,7 +60,7 @@ build() {   # build <obj dir> [-DCARTMEM]
   local obj="$1"; shift
   verilator --cc --exe --build -O3 --x-assign fast --x-initial fast -Wno-fatal -Wno-lint -Wno-style "$@" --top-module sim_gb \
     -Mdir "$obj" "$HERE/sim_gb.v" "$CORE/rtl/gb_pad.v" "$CORE/rtl/gb_bootrom.v" "$CORE/rtl/gamebub_gb.sv" "$CORE/rtl/gb_cartmem.v" "$CORE/rtl/gb_video.v" \
-    "$CORE/../../blocks/ddt/ddt_pixw.v" "$HERE/tb_gb.cpp" \
+    "$CORE/rtl/gb_fbw.v" "$HERE/tb_gb.cpp" \
     -CFLAGS -O2 -j "$JOBS" > "$obj.log" 2>&1 || { tail -20 "$obj.log"; echo "run.sh: the bench does not build"; exit 2; }
 }
 

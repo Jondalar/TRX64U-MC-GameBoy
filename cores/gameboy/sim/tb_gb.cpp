@@ -111,7 +111,8 @@ int main(int argc, char** argv) {
     std::vector<uint8_t> ddr(0x820000, 0xFF);
     memcpy(&ddr[rom_off], cart.rom.data(), cart.rom.size());
     memcpy(&ddr[ram_off], cart.sram.data(), cart.sram.size());
-    // the frame buffers: 0x01D00000, four of 1 MiB (ddt_pixw from gb_video, as layer2_gameboy.v)
+    // the frame buffers: 0x01D00000, four of 1 MiB (gb_fbw from gb_video, as layer2_gameboy.v; rows of 320 bytes back to
+    // back, as the host's layer reads them: w * 2, w of app/desc.toml [video])
     const uint32_t fb_base = 0x01D00000;
     std::vector<uint8_t> fb(0x400000, 0);
     uint64_t fb_writes = 0;
@@ -295,7 +296,7 @@ int main(int argc, char** argv) {
             const uint8_t* b = &fb[(t->fb_latest & 3) * 0x100000];
             for (int yy = 0; yy < 144; yy++)
                 for (int xx = 0; xx < 160; xx++) {
-                    uint16_t c = b[yy * 704 + xx * 2] | b[yy * 704 + xx * 2 + 1] << 8;
+                    uint16_t c = b[yy * 320 + xx * 2] | b[yy * 320 + xx * 2 + 1] << 8;
                     uint8_t* p = &frame[(yy * 160 + xx) * 3];
                     int r = c >> 11, g = (c >> 6) & 31, bl = c & 31;
                     p[0] = (r << 3) | (r >> 2); p[1] = (g << 3) | (g >> 2); p[2] = (bl << 3) | (bl >> 2);

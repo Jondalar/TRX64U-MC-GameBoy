@@ -1,7 +1,8 @@
 # Spec: Game Boy Advance core (`cores/gba/`)
 
 **Status:** built and routed (2026-12-11, pre-release `gba-fa4da3d5`); the first board start was black, no BIOS intro (`app_pause` in the
-machine's halt line, fixed the same day, `run.sh l2` added): `chisel/src/trx/TrxGba.scala` around Game Bub's machine, `rtl/gamebub_gba.sv` generated,
+machine's halt line); the template's example writer laid rows 352 pixels apart where the host reads 240 (the Game Boy core showed the
+noise); both fixed the same day (`rtl/gba_fbw.v`, `run.sh l2`): `chisel/src/trx/TrxGba.scala` around Game Bub's machine, `rtl/gamebub_gba.sv` generated,
 `layer2_gba.v` with `rtl/gba_*.v`, the app `app/lib/gba.cc` (clock arithmetic in `app/lib/gba_clock.h`), the bench `sim/run.sh`. Open:
 the board (G11) and with it G7's references.
 **Replaces:** TRX64U MultiCore T183 (`docs/specs/T183-gba-core.md` there, PROPOSED). T183's verdict stands as the risk of this core: the
@@ -76,7 +77,7 @@ which, by the MultiCore builds' experience, a change can tip routing. G1 decided
 cores that Vivado still routes.
 
 Bench (`sim/run.sh`, the user's BIOS by `GBA_BIOS`, D7): jsmolka/gba-tests (MIT) on the board's path (`gba_mem` against a DDR2 model,
-`gba_video`, `ddt_pixw`), the result line read from the frame buffer (`check_text.py`); `tests.expect` holds what each program gives.
+`gba_video`, `gba_fbw`), the result line read from the frame buffer (rows of 480 bytes, as the host reads them) (`check_text.py`); `tests.expect` holds what each program gives.
 These programs stand in for "our ARM and Thumb test programs" of G5 (they test the same: conditions, branches, flags, shifts, data
 processing, PSR transfer, multiplies, single/halfword/block transfers, SWP) and, for G9, the save memory (none, SRAM, Flash 64 / 128 KiB).
 
@@ -111,8 +112,10 @@ time, so no header bytes are in the repository) start after the BIOS's intro (ab
 - l2 (`run.sh l2`, the bench `../../gameboy/sim/l2/` of both cores): `layer2_gba.v` itself, as `tools/build_core.sh` stages it (the
   `ddt_regs` override applied), with the host's side as `blocks/host/top.v` gives it on the board and loaded in the app's order (the
   user's BIOS, jsmolka's `arm.gba`): the machine runs, counts frames, publishes a frame, its caches miss and stall; the app's stop holds
-  it and its release lets it run on. The control, `app_pause` back in the halt line, fails four checks; that line held the machine from
-  power-on and the first board start (2026-12-11) showed no BIOS intro.
+  it and its release lets it run on; the frames lie where the host's layer reads them (rows of w * 2 bytes from FB_BASE + b * FB_STRIDE,
+  none outside, the newest buffer whole). Controls: `app_pause` back in the halt line fails four checks (it held the machine from
+  power-on: the first board start showed no BIOS intro); the template's writer `blocks/ddt/ddt_pixw.v` in place of `rtl/gba_fbw.v`
+  fails the layout check.
 - G4 caches (`run.sh mem`, `mem/make_mem.py`, `mem/check_mem.py`): the bench built a second time with an ideal memory in place of
   `gba_mem` (`sim_gba.v` `IDEAL`: ROM data the next clock, EWRAM and save two clocks after the request, never held). Five programs leave
   the same dump (EWRAM 256 KiB, the save memory, the picture) both ways: romwalk (a 2 MiB image: its upper MiB summed in order, 6,000

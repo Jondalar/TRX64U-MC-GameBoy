@@ -4,9 +4,9 @@ One line per item; details in the specs and the history below.
 
 | # | Item | State |
 |---|---|---|
-| 0 | Example path end to end with both cores as `new_core.py` made them: GitHub pipeline, builder row, pre-release `.cor`, board | pipeline green, pre-releases out; board 2026-12-11: black (halt line), fixed; board test again |
+| 0 | Example path end to end with both cores as `new_core.py` made them: GitHub pipeline, builder row, pre-release `.cor`, board | pipeline green, pre-releases out; board 2026-12-11: black (halt line), then noise (row stride), both fixed; board test again |
 | 0.1 | Builder row in `trx64mc-builder` for this repository (the MultiCore session adds it) | done 2026-12-10; host `builder` set |
-| 0.2 | CoreExample audit findings to upstream ([docs/coreexample-audit.md](docs/coreexample-audit.md)) | checked against v0.1.2: all fixed or stated except A6 (partly) and A18 (open); A28-A32 new (2026-12-11), to the MultiCore session |
+| 0.2 | CoreExample audit findings to upstream ([docs/coreexample-audit.md](docs/coreexample-audit.md)) | checked against v0.1.2: all fixed or stated except A6 (partly) and A18 (open); A28-A33 new (2026-12-11), to the MultiCore session |
 | 1 | `gameboy`: Game Bub vendored + generated, machine on an ideal memory (spec S1, S2, S6) | done 2026-12-10: acid2 pixel-exact, Mooneye baseline |
 | 2 | `gameboy`: cartridge in DDR2, mappers, picture, sound, input, saves, clock (S3-S10) | routed, S4-S9 pass on the bench (2026-12-11); S10 on the board |
 | 3 | `gameboy`: savestates (S11) | open |
@@ -30,7 +30,7 @@ not a fork: an owner cannot fork his own repository).
   by yosys); SameBoy boot ROMs built in; bench `sim/run.sh`: acid2 equal to the references, also through the cache and a DDR2 model;
   Mooneye baseline (Game Bub fails most cycle-timing tests); Game Bub's MBC1 RAM bank in mode 0 fixed (`TrxMbc1`).
 - 2026-12-10: `layer2_gameboy.v` drives the machine: own MMCM (8.388600 MHz), `gb_regs` (block `gb`, `rtl_check` agrees), cache on `c_*`,
-  `gb_video` (LCD-off frame, colour correction, DMG palette) into `ddt_pixw`, Game Bub's audio filter to 48 kHz, `gb_pad`. App `gameboy.cc`:
+  `gb_video` (LCD-off frame, colour correction, DMG palette) into `ddt_pixw` (since 2026-12-11 the core's own `gb_fbw`), Game Bub's audio filter to 48 kHz, `gb_pad`. App `gameboy.cc`:
   load, header, boot ROM choice, save file through the write-back service with the MBC3 clock, palette. acid2 pixel-exact on the board's path.
 - 2026-12-11: `gameboy` routed on the builder (WNS +0.251 ns, 19,103 LUT, 49 tiles). Benches added: mapper banks and MBC3 clock (S5),
   sound channels (S8), pad and fallback (S9); `run.sh all` passes. `FROM` files of `chisel/` and `boot/` rewritten as TOML (lint).
@@ -56,3 +56,7 @@ not a fork: an owner cannot fork his own repository).
   session): both layer2 files had `app_pause` in the machine's halt line; it is a permission, 1 on the board the whole time. Fixed;
   `run.sh l2` runs the board top with the host's side and fails with the old line. Audit A31 (debugging in the template), A32 (no
   layer2 bench in the template).
+- 2026-12-11: second board start (`d3bc0c23`): Game Boy with Zelda, the music right, the picture noise and stripes. JTAG: the frame
+  buffers hold the right picture, in rows 704 bytes apart (the template's `blocks/ddt/ddt_pixw.v`, stride fixed to 352 pixels); the
+  host's layer reads rows of w * 2 (320, GBA 480). Each core now has its own writer (`rtl/gb_fbw.v`, `rtl/gba_fbw.v`, rows back to
+  back), the machine benches read as the host, `run.sh l2` checks the layout with the template's writer as a control. Audit A33.

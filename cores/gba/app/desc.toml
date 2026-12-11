@@ -17,7 +17,8 @@ caps = ["pad"]                # the USB gamepads
 service_op = "pad.poll"       # the pad service writes gba.pad on every report
 service_period_ms = 16
 
-# 240 x 160 shown 3 x 3 (720 x 480), centred on 1920 x 1080 (the base's Scale row makes it larger); rows of 352 pixels (blocks/ddt/ddt_pixw.v),
+# 240 x 160 shown 3 x 3 (720 x 480), centred on 1920 x 1080 (the base's Scale row makes it larger); the host's layer reads rows of
+# w * 2 bytes back to back, so rtl/gba_fbw.v writes them so;
 # four buffers at the reset values of FB_BASE / FB_STRIDE (layer2_gba.v: from 0x01C00000, below the cartridge image)
 [video]
 w = 240

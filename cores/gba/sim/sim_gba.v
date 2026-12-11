@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: CERN-OHL-S-2.0
 // Bench top of the Game Boy Advance core: the board's path as layer2_gba.v wires it, on one machine clock and ui_clk. The machine
 // (rtl/gamebub_gba.sv), its BIOS RAM (rtl/gba_bios.v), the outside memories through rtl/gba_mem.v against tb_gba.cpp's DDR2 model
-// (port c_*), the picture through rtl/gba_video.v and blocks/ddt/ddt_pixw.v into frame buffers in that model (port e_*), the buttons
+// (port c_*), the picture through rtl/gba_video.v and rtl/gba_fbw.v into frame buffers in that model (port e_*), the buttons
 // through rtl/gba_pad.v, the sound from the machine's filter chain. Written for this core.
 // With IDEAL defined (G4, spec docs/specs/gba.md): no gba_mem; tb_gba.cpp answers every ROM, EWRAM and save access from its DDR2 array
 // in the clock it is asked (the i_* ports), with a cache hit's timing: ROM data in the next clock, EWRAM and save done two clocks after
@@ -163,9 +163,9 @@ module sim_gba (
     );
     wire [2:0] e_cmd;
     wire       e_wdf_wren;
-    ddt_pixw #(.COLS(240), .LINES(160)) pixw (
+    gba_fbw #(.COLS(240), .LINES(160)) pixw (
         .sys_clk(clock), .sys_rst(reset), .dotst(v_dotst), .rgb565(v_rgb), .hblank(v_hb), .vblank(v_vb),
-        .quiet(), .frame_tgl(), .latest(fb_latest), .seq(), .overruns(fb_over), .lines_out(), .e_acc(), .ui_dbg(),
+        .latest(fb_latest), .seq(), .overruns(fb_over),
         .fb_base(32'h01C00000), .fb_stride(32'h00100000),
         .ui_clk(ui_clk), .ui_rst(ui_rst), .e_addr(e_addr), .e_cmd(e_cmd), .e_en(e_en), .e_rdy(e_rdy),
         .e_wdf_data(e_wdf_data), .e_wdf_mask(e_wdf_mask), .e_wdf_wren(e_wdf_wren)

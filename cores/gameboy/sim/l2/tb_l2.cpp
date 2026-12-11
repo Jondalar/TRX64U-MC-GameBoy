@@ -17,10 +17,13 @@
 //   tb_l2 --rom FILE [--boot FILE (gba: the BIOS, 16 KiB)] [--frames N]
 //
 // Checks: the machine runs (STATUS b1 "held" 0), N frames counted (machine.frames), a frame published to the frame buffers
-// (video.fb_latest b7, e_* writes), on the Game Boy the PC moves; then Freeze: the app's stop (app_stop) holds the machine (STATUS b1 1,
-// frames stand still) and its release lets it run on.
+// (video.fb_latest b7, e_* writes), on the Game Boy the PC moves; the frames lie where the host's layer reads them: buffer b at
+// FB_BASE + b * FB_STRIDE (the core's registers), rows of w * 2 bytes back to back (MultiCore coreapp video.cc: PX_STRIDE =
+// VideoDesc::stride_bytes(), w and h from app/desc.toml [video]), so no e_* write lands outside w * h * 2 bytes of a buffer and the newest
+// buffer is written whole; then Freeze: the app's stop (app_stop) holds the machine (STATUS b1 1, frames stand still) and its release
+// lets it run on.
 // Exit: 0 pass, 1 fail, 2 error.
-#include "l2top.h"        // l2.sh: the Verilated top (VTOP) and the core (CORE_GB or CORE_GBA)
+#include "l2top.h"        // l2.sh: the Verilated top (VTOP), the core (CORE_GB or CORE_GBA), FB_W and FB_H of app/desc.toml [video]
 #include "verilated.h"
 #include "regs.h"          // l2.sh: R_<BLOCK>_<PROPERTY>, the register offsets of the core's app/gateware.toml
 #include <cstdint>
@@ -83,6 +86,10 @@ static void eval()
 struct Rd { uint32_t byte; uint64_t due; };
 static std::deque<Rd> rq;
 static uint64_t ui_cycle = 0, e_writes = 0, c_reads = 0, c_writes = 0;
+// the frame buffers as the host's layer reads them; fb_stride 0 until the bench has read the registers
+static uint32_t fb_base = 0, fb_stride = 0;
+static uint64_t e_outside = 0;                       // e_* writes outside the w * h * 2 bytes of every buffer
+static std::vector<uint8_t> fb_seen[4];              // per buffer: the 16-byte words of its w * h * 2 bytes written
 static uint32_t lcg = 1;
 static void ddr_pre_edge()
 {
@@ -105,6 +112,10 @@ static void ddr_pre_edge()
         for (int j = 0; j < 16; j++)
             if (!(t->e_wdf_mask >> j & 1)) ddr.at(a + j) = (t->e_wdf_data[j / 4] >> (8 * (j % 4))) & 0xFF;
         e_writes++;
+        if (fb_stride) {
+            const uint32_t off = a - fb_base, b = off / fb_stride, in = off % fb_stride;
+            if (a >= fb_base && b < 4 && in < FB_W * FB_H * 2u) fb_seen[b][in / 16] = 1; else e_outside++;
+        }
     }
     if (t->c_en && t->c_rdy) {
         const uint32_t a = t->c_addr * 2u;
@@ -267,6 +278,9 @@ int main(int argc, char **argv)
     run_us(20);
     const uint32_t id = rd32(R_IDENT_ID);
     printf("ident 0x%08X\n", id);
+    fb_base = rd32(R_VIDEO_FB_BASE);
+    fb_stride = rd32(R_VIDEO_FB_STRIDE);
+    for (auto &s : fb_seen) s.assign(FB_W * FB_H * 2 / 16, 0);
 
     app_load(rom, boot);
     const uint32_t p0 = progress();
@@ -284,6 +298,11 @@ int main(int argc, char **argv)
     const uint8_t latest = rd8(R_VIDEO_FB_LATEST);
     check((latest & 0x80) && e_writes > 0, "a frame is published to the frame buffers (video.fb_latest b7, e_ writes)");
     check(progress() != p0, "the machine moves (GB: the PC; GBA: cache misses and stalls)");
+    size_t whole = 0;
+    for (uint8_t s : fb_seen[latest & 3]) whole += s;
+    printf("frame buffers at 0x%08X, 0x%X apart; buffer %u: %zu of %zu words of %u x %u written; %llu e_ writes outside\n", fb_base,
+           fb_stride, latest & 3, whole, fb_seen[0].size(), FB_W, FB_H, (unsigned long long)e_outside);
+    check(e_outside == 0 && whole == fb_seen[0].size(), "the frames lie where the host's layer reads them (rows of w * 2 bytes)");
 
     // Freeze: the app's stop holds the machine, its release lets it run on
     app_stop = true;

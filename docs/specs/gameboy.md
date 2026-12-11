@@ -1,7 +1,8 @@
 # Spec: Game Boy and Game Boy Color core (`cores/gameboy/`)
 
-**Status:** built and routed (2026-12-11); the first board start was black and silent (`app_pause` in the machine's halt line, fixed the
-same day, `run.sh l2` added): `chisel/` (Game Bub vendored, our top with its audio filter),
+**Status:** built and routed (2026-12-11). Board, 2026-12-11: first black and silent (`app_pause` in the machine's halt line), then noise
+with the right music (the template's example writer laid rows 352 pixels apart, the host reads rows of 160); both fixed the same day
+(`rtl/gb_fbw.v`, `run.sh l2`): `chisel/` (Game Bub vendored, our top with its audio filter),
 `layer2_gameboy.v` with `rtl/gb_*.v`, the app `app/lib/gameboy.cc`. `sim/run.sh all` passes S4-S9 and acid2 on the board's path; the
 builder routed it (S3). Open: S10 (the app's save path, on the board), savestates (S11), the board (S12), the Mooneye question (section 1).
 **Replaces:** TRX64U MultiCore T173 (`docs/specs/T173-gameboy-core.md` there, PROPOSED 2026-11-05). T173 planned a DFX core in `pb_l2`
@@ -65,8 +66,12 @@ Bench results (`sim/run.sh`, SameBoy boot ROMs):
   `blocks/host/top.v` gives it on the board (`app_pause = gate_frz & !machine_ctl[4]`, `c64_halt_req`, the `cw_*` window, the DDR2 ports,
   models of MMCM and BUFG in `l2/unisim.v`) and loaded in the app's order (dmg-acid2, SameBoy's boot ROMs): the machine runs, counts
   frames, publishes a frame through `e_*`, the PC moves; the app's stop holds it (STATUS held, no frame) and its release lets it run on.
-  The control, `app_pause` back in the halt line, fails four checks. The benches above build their own top around the machine and never
-  ran `layer2_gameboy.v`: that line held the machine from power-on and the first board start (2026-12-11) was black and silent.
+  The frames lie where the host's layer reads them: buffer b at FB_BASE + b * FB_STRIDE, rows of w * 2 bytes back to back (w, h of
+  `app/desc.toml` [video]; MultiCore coreapp `video.cc` PX_STRIDE), no `e_*` write outside, the newest buffer written whole. Controls:
+  `app_pause` back in the halt line fails four checks; the template's writer `blocks/ddt/ddt_pixw.v` (rows 352 pixels apart) in place of
+  `rtl/gb_fbw.v` fails the layout check. The benches above build their own top around the machine and never ran `layer2_gameboy.v`, and
+  they read the frame buffer with the writer's 704-byte rows, not the host's: so the first board start was black (the halt line), the
+  second noise (the rows). The machine benches now read rows of 320 bytes, as the host.
 - Game Bub's MBC1 used BANK2 as the RAM bank in mode 0 as well (Mooneye `mbc1/ram_256kb`, `bits_mode`); fixed in `chisel/src/trx/TrxMbc1.scala`.
 
 ## 2. Decisions (Alex, 2026-12-10)

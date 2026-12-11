@@ -6,7 +6,8 @@
 //          [--save-out FILE] [--rtc] [--stats] [--audio FILE] [--pad-test [--pad-swap]] [--rtc-set B0,..,B7 [--rtc-test]] [--dump FILE]
 //
 // The DDR2 as rtl/gba_mem.v and layer2_gba.v lay it out (MultiCore's layout for a large SDK core): EWRAM at 0x01000000, the save memory at
-// 0x01040000, the four frame buffers from 0x01C00000 (1 MiB apart, rows of 352 pixels), the image at 0x02000000. Reads come back 22..52
+// 0x01040000, the four frame buffers from 0x01C00000 (1 MiB apart, rows of 480 bytes back to back as
+// the host's layer reads them: w * 2, w of app/desc.toml [video]), the image at 0x02000000. Reads come back 22..52
 // ui_clk clocks after the command, in order; the e_ port is busy one clock in eight.
 // --pad-test (with pad/make_pad.py's program, which shows KEYINPUT as the pixel at (0, 0)): after --frames frames every source of
 // gba_pad alone, then nothing, each held 4 frames; the pixel must be KEYINPUT with exactly the expected bit clear (the register's layout
@@ -301,7 +302,7 @@ int main(int argc, char** argv) {
             const uint8_t* b = &ddr[fb_off + (t->fb_latest & 3) * 0x100000];
             for (int y = 0; y < 160; y++)
                 for (int x = 0; x < 240; x++) {
-                    uint16_t c = b[y * 704 + x * 2] | b[y * 704 + x * 2 + 1] << 8;
+                    uint16_t c = b[y * 480 + x * 2] | b[y * 480 + x * 2 + 1] << 8;
                     uint8_t* p = &frame[(y * 240 + x) * 3];
                     int r = c >> 11, g = (c >> 6) & 31, bl = c & 31;
                     p[0] = (r << 3) | (r >> 2); p[1] = (g << 3) | (g >> 2); p[2] = (bl << 3) | (bl >> 2);

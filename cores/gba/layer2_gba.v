@@ -2,7 +2,7 @@
 // The Game Boy Advance core (docs/specs/gba.md): Game Bub's Game Boy Advance machine (rtl/gamebub_gba.sv, generated from chisel/) on its
 // own 16.78 MHz clock (rtl/gba_clk.v); cartridge ROM, EWRAM and save memory in the DDR2 behind caches on the port c_* (rtl/gba_mem.v);
 // the BIOS, the user's own file, in block RAM (rtl/gba_bios.v); the picture as an RGB565 frame buffer in the DDR2 through the port e_*
-// (rtl/gba_video.v, blocks/ddt/ddt_pixw.v) for the host's pixel layer; the sound at 48 kHz to the host's audio; the buttons from the app's
+// (rtl/gba_video.v, rtl/gba_fbw.v) for the host's pixel layer; the sound at 48 kHz to the host's audio; the buttons from the app's
 // USB pad and the C64's joysticks and keys (rtl/gba_pad.v). The app's window: the common registers of blocks/ddt/ddt_regs.v (this core's
 // override: the frame buffers at 0x01C00000, below the ROM) and the core's own (rtl/gba_regs.v). The module has exactly the ports of the
 // contract (blocks/contract/layer2_ports.txt); tools/build_core.sh renames it to `layer2` and builds host and core as one bitstream.
@@ -291,7 +291,7 @@ module layer2_gba (
     wire [15:0] fb_over;
     wire [7:0]  ddt_rdata, g_rdata;
     reg  [31:0] frames = 32'd0;
-    ddt_regs #(.ID(32'h44414247), .GEOM_LINES(16'd160), .PIX_W(16'd352), .FB_BASE(32'h01C00000), .FB_STRIDE(32'h00100000)) regs (  // "GBAD"
+    ddt_regs #(.ID(32'h44414247), .GEOM_LINES(16'd160), .PIX_W(16'd240), .FB_BASE(32'h01C00000), .FB_STRIDE(32'h00100000)) regs (  // "GBAD"
         .clk(cpu_clk), .we(cw_we), .re(cw_re), .addr(cw_addr), .wdata(cw_wdata), .rdata(ddt_rdata), .ack(cw_ack), .irq(cw_irq),
         .build(usr_access), .ddr_cal(ddr_cal), .px_we(px_we), .px_re(px_re), .px_rdata(px_rdata),
         .ev_vsync(px_ev_vsync), .ev_flip(px_ev_flip), .ctrl(ctrl), .status(status), .info(frames),
@@ -412,9 +412,10 @@ module layer2_gba (
         vb_q <= v_vb;
         if (v_vb && !vb_q) frames <= frames + 32'd1;
     end
-    ddt_pixw #(.COLS(240), .LINES(160)) pixw (
+    // rows of 240 pixels back to back, as the host's layer reads them (w of app/desc.toml [video])
+    gba_fbw #(.COLS(240), .LINES(160)) pixw (
         .sys_clk(gba_clk), .sys_rst(~gba_locked), .dotst(v_dotst), .rgb565(v_rgb), .hblank(v_hb), .vblank(v_vb),
-        .quiet(), .frame_tgl(), .latest(fb_latest), .seq(fb_seq), .overruns(fb_over), .lines_out(), .e_acc(), .ui_dbg(),
+        .latest(fb_latest), .seq(fb_seq), .overruns(fb_over),
         .fb_base(fb_base), .fb_stride(fb_stride),
         .ui_clk(ui_clk), .ui_rst(ui_rst), .e_addr(e_addr), .e_cmd(e_cmd), .e_en(e_en), .e_rdy(e_rdy),
         .e_wdf_data(e_wdf_data), .e_wdf_mask(e_wdf_mask), .e_wdf_wren(e_wdf_wren)

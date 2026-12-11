@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// The Game Boy Advance's picture as the dot stream of blocks/ddt/ddt_pixw.v. Written for this core, after ../../gameboy/rtl/gb_video.v.
+// The Game Boy Advance's picture as the dot stream of rtl/gba_fbw.v. Written for this core, after ../../gameboy/rtl/gb_video.v.
 //
 // Game Bub's PPU gives a pixel strobe (`valid`, 240 a line, a pixel every 4 clocks while the machine runs) and hblank/vblank as levels
-// (hblank from tick 1007 of 1232, vblank on lines 160-227). ddt_pixw moves only on `dotst`, starts a row at a dot without hblank after
+// (hblank from tick 1007 of 1232, vblank on lines 160-227). gba_fbw moves only on `dotst`, starts a row at a dot without hblank after
 // one with it, and a frame at a dot without vblank after one with it; every dot without hblank inside a row is a pixel. So the stream here
 // has two kinds of dot: a pixel (hblank 0, vblank 0) and an event on a rising edge of hblank or vblank (hblank 1, vblank = the level). An
 // event and a pixel in the same clock: the pixel goes first, the event one clock later.

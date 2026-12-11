@@ -90,7 +90,7 @@ size = 0x8
   width = 32
   dir = "r"
 
-# 035-038: the picture's geometry, the parameters GEOM_LINES and PIX_W of ddt_regs (160 lines in rows of 352 pixels). GEOM_LINES is a 16 bit value at 035-036
+# 035-038: the picture's geometry, the parameters GEOM_LINES and PIX_W of ddt_regs (160 lines of 240 pixels). GEOM_LINES is a 16 bit value at 035-036
 [[block]]
 name = "geom"
 module = "ddt_regs"
