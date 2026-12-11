@@ -1,12 +1,12 @@
-# The example core as its app sees it in ue2emu (the layout of MultiCore's cores/ddt_novic/app/ue2emu.toml): the ID word and the reset values of
-# the register block (blocks/ddt/ddt_regs.v with the parameters of cores/example/layer2_example.v), the hand-over page the round starts it with.
+# The Game Boy core as its app sees it in ue2emu (the layout of MultiCore's cores/ddt_novic/app/ue2emu.toml): the ID word and the reset values of
+# the register block (blocks/ddt/ddt_regs.v with the parameters of cores/gameboy/layer2_gameboy.v), the hand-over page the round starts it with.
 name = "gameboy"
-id = "GBOY"                  # layer2_example.v ID 32'h504D5845, byte 0 first
+id = "GBOY"                  # layer2_gameboy.v ID 32'h594F4247, byte 0 first
 board = "multicore"          # the ICAP loader answers 0x7A: the multicore profile, "Return to host menu"
 
 [regs]
-0x0A0 = 0x00                 # CTRL (ddt_regs.v, reset 0x00): the machine runs from power-up, pattern 0
-0x0C6 = 0xD0                 # FB_BASE 0x01D00000 (ddt_regs.v, its reset value)
+0x0A0 = 0x00                 # CTRL (ddt_regs.v, reset 0x00); the machine waits for gb_regs CTRL.run
+0x0C6 = 0xD0                 # FB_BASE 0x01D00000 (ddt_regs' reset value)
 0x0C7 = 0x01
 0x0CA = 0x10                 # FB_STRIDE 0x00100000
 

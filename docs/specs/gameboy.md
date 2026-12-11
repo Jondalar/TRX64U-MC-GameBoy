@@ -1,8 +1,8 @@
 # Spec: Game Boy and Game Boy Color core (`cores/gameboy/`)
 
-**Status:** built, not yet routed or on the board (2026-12-10): `chisel/` (Game Bub vendored, our top with its audio filter),
-`layer2_gameboy.v` with `rtl/gb_*.v`, the app `app/lib/gameboy.cc`; `sim/run.sh` passes acid2 on the board's path. Open: Vivado (S3), S5,
-S8, S9, savestates (S11), the board (S12), the Mooneye question (section 1).
+**Status:** built and routed, not yet on the board (2026-12-11): `chisel/` (Game Bub vendored, our top with its audio filter),
+`layer2_gameboy.v` with `rtl/gb_*.v`, the app `app/lib/gameboy.cc`. `sim/run.sh all` passes S4-S9 and acid2 on the board's path; the
+builder routed it (S3). Open: S10 (the app's save path, on the board), savestates (S11), the board (S12), the Mooneye question (section 1).
 **Replaces:** TRX64U MultiCore T173 (`docs/specs/T173-gameboy-core.md` there, PROPOSED 2026-11-05). T173 planned a DFX core in `pb_l2`
 and the MiSTer machine; both are void: from 0.4.x every core is a large core (MultiCore ADR-0065, `docs/upstream/multicore/adr-0065-large-cores-only.md`),
 and the source is Game Bub. T173's measurements of the Game Boy itself (memories, clocks, cartridge header) still hold and are not repeated here.
@@ -45,6 +45,18 @@ Bench results (`sim/run.sh`, SameBoy boot ROMs):
 - Mooneye: Game Bub fails most of the cycle-timing tests (CPU access timing, timer, OAM DMA timing, PPU interrupt timing) in its own
   form; the same with 4 MHz clocking and with the original boot ROM, so it is the machine, not our wiring. `sim/mooneye.expect` holds the
   result of every test as the baseline; a change is a regression or an improvement, never silent.
+- S3: routed on the builder (entry `bit-gameboy-821524ff034e65fa`): WNS +0.251 ns, 19,103 LUT (58.6 %, host + example alone 13,097),
+  22,059 FF, 49 of 75 block RAM tiles, 46 DSP, 5 of 5 MMCM.
+- S5 (`run.sh banks`, `sim/banks/`): seven generated images (MBC1 512 KiB and 2 MiB, MBC2, MBC3 2 MiB with clock and 64 KiB, MBC5 8 MiB
+  and 256 KiB), each bank holding its number; a table program (`banks.asm`) sweeps the banks up and down, switches 64 times at random, asks
+  for banks past the size, the MBC2 A8 rule, MBC3 bit 7, the RAM banks, MBC1 mode 1's 0x0000 region, RAM disabled, and the MBC3 clock
+  (23:59:59 day 511 rolls over to day 0 with the carry; latched values hold). Expected values come from a Pan Docs model in
+  `make_banks.py`. All pass on the ideal memory and through the cache and DDR2 model; the control (an MBC5 image whose header says MBC1)
+  fails as it must.
+- S8 (`run.sh sound`, `sim/sound/`): square 1 at 439.9 Hz, square 2 at 879.4 Hz, wave at 520.3 Hz, noise at 258.1 Hz on both sides
+  (expected 439.8 / 879.7 / 520.1 / 258.0 Hz), every channel off is silent (rms 0).
+- S9 (`run.sh pad`, `sim/pad/`): the app's eight bits, both joysticks (fire = A) and the keys Space, F3, F1 give the right select-line
+  nibbles, nothing pressed reads all released; with two expectations swapped the run fails.
 - Game Bub's MBC1 used BANK2 as the RAM bank in mode 0 as well (Mooneye `mbc1/ram_256kb`, `bits_mode`); fixed in `chisel/src/trx/TrxMbc1.scala`.
 
 ## 2. Decisions (Alex, 2026-12-10)

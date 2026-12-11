@@ -1,13 +1,18 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: CERN-OHL-S-2.0
-# The benches of the Game Boy machine (spec docs/specs/gameboy.md S2, S4, S6, S7), on a laptop: Verilator, wla-dx for Mooneye, python3 with
-# Pillow (the boot ROMs are in boot/). The test programs are fetched at pinned versions into sim/.cache/ (not committed).
+# The benches of the Game Boy machine (spec docs/specs/gameboy.md S2, S4, S5, S6, S7, S8, S9), on a laptop: Verilator, wla-dx for Mooneye, rgbds for
+# the mapper bench, python3 with Pillow (the boot ROMs are in boot/). The test programs are fetched at pinned versions into sim/.cache/ (not committed).
 #
 #   cores/gameboy/sim/run.sh            all: acid2 (DMG, CGB) on the ideal memory and on the board's path (the cache, gb_video and ddt_pixw
 #                                       against a DDR2 model, the picture read back from the frame buffer), the colour correction, Mooneye
 #                                       against sim/mooneye.expect
 #   cores/gameboy/sim/run.sh acid2      only acid2
 #   cores/gameboy/sim/run.sh mooneye    only Mooneye
+#   cores/gameboy/sim/run.sh banks      only the mapper bench (banks/): MBC1/2/3/5 images, every bank holding its number, on the ideal
+#                                       memory and through the cache; the MBC3 clock; the control (an MBC5 image with an MBC1 header) must fail
+#   cores/gameboy/sim/run.sh sound      only the sound bench (sound/): each channel alone shows its frequency at the 48 kHz output, then silence
+#   cores/gameboy/sim/run.sh pad        only the button bench (pad/): every source of gb_pad alone reaches its bit of P1; the control (two
+#                                       expectations swapped) must fail
 #   BOOT_DMG=... BOOT_CGB=...           the user's own boot ROM files instead of SameBoy's (never committed)
 set -euo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
@@ -48,7 +53,7 @@ fetch() {
 build() {   # build <obj dir> [-DCARTMEM]
   local obj="$1"; shift
   verilator --cc --exe --build -O3 --x-assign fast --x-initial fast -Wno-fatal -Wno-lint -Wno-style "$@" --top-module sim_gb \
-    -Mdir "$obj" "$HERE/sim_gb.v" "$CORE/rtl/gb_bootrom.v" "$CORE/rtl/gamebub_gb.sv" "$CORE/rtl/gb_cartmem.v" "$CORE/rtl/gb_video.v" \
+    -Mdir "$obj" "$HERE/sim_gb.v" "$CORE/rtl/gb_pad.v" "$CORE/rtl/gb_bootrom.v" "$CORE/rtl/gamebub_gb.sv" "$CORE/rtl/gb_cartmem.v" "$CORE/rtl/gb_video.v" \
     "$CORE/../../blocks/ddt/ddt_pixw.v" "$HERE/tb_gb.cpp" \
     -CFLAGS -O2 -j "$JOBS" > "$obj.log" 2>&1 || { tail -20 "$obj.log"; echo "run.sh: the bench does not build"; exit 2; }
 }
@@ -88,15 +93,60 @@ mooneye() {   # mooneye <obj dir>: every test of sim/mooneye.expect, its result 
   fails=$((fails + n))
 }
 
+banks() {   # banks <obj dir> <label>
+  local tb="$1/Vsim_gb" label="$2" b="$CACHE/banks"
+  if [ ! -f "$b/control.gb" ] || [ "$HERE/banks/make_banks.py" -nt "$b/control.gb" ] || [ "$HERE/banks/banks.asm" -nt "$b/control.gb" ]; then
+    need rgbasm "brew install rgbds"
+    rm -f "$b"/*.gb; interp
+    python3 -I "$HERE/banks/make_banks.py" "$b/banks.bin" "$b"
+    for f in "$b"/*.gb; do rgbfix -v -t BANKS "$f"; done
+  fi
+  for f in "$b"/*.gb; do
+    local n want=pass got; n=$(basename "$f" .gb)
+    [ "$n" = control ] && want=fail
+    "$tb" --rom "$f" --mode dmg --frames 600 --mooneye > /dev/null 2>&1 && got=pass || { [ $? = 1 ] && got=fail || got=timeout; }
+    if [ "$got" = "$want" ]; then echo "pass banks $n ($label): $got as expected"
+    else echo "FAIL banks $n ($label): $got, expected $want"; fails=$((fails + 1)); fi
+  done
+}
+
+interp() {   # the table interpreter of banks/, assembled once
+  need rgbasm "brew install rgbds"
+  mkdir -p "$CACHE/banks"
+  [ -f "$CACHE/banks/banks.bin" ] && [ "$CACHE/banks/banks.bin" -nt "$HERE/banks/banks.asm" ] && return 0
+  rgbasm -o "$CACHE/banks/banks.o" "$HERE/banks/banks.asm" && rgblink -o "$CACHE/banks/banks.bin" "$CACHE/banks/banks.o"
+}
+
+sound() {   # sound <obj dir>
+  interp
+  python3 -I "$HERE/sound/make_sound.py" "$CACHE/banks/banks.bin" "$CACHE/sound.gb" && rgbfix -v -t SOUND "$CACHE/sound.gb"
+  "$1/Vsim_gb" --rom "$CACHE/sound.gb" --mode dmg --frames 420 --audio "$CACHE/sound.raw" > /dev/null 2>&1 || true
+  python3 -I "$HERE/sound/check_sound.py" "$CACHE/sound.raw" || fails=$((fails + 1))
+}
+
+pad() {   # pad <obj dir>
+  need rgbasm "brew install rgbds"
+  rgbasm -o "$CACHE/pad.o" "$HERE/pad/pad.asm" && rgblink -o "$CACHE/pad.gb" "$CACHE/pad.o" && rgbfix -v -p 0 -t PAD "$CACHE/pad.gb"
+  "$1/Vsim_gb" --rom "$CACHE/pad.gb" --mode dmg --frames 900 --pad-test 2>&1 | grep -E '^(pass|FAIL) pad' || true
+  "$1/Vsim_gb" --rom "$CACHE/pad.gb" --mode dmg --frames 900 --pad-test > /dev/null 2>&1 || { echo "FAIL pad: not every source as expected"; fails=$((fails + 1)); }
+  if "$1/Vsim_gb" --rom "$CACHE/pad.gb" --mode dmg --frames 900 --pad-test --pad-swap > /dev/null 2>&1; then
+    echo "FAIL pad (control): two swapped expectations pass"; fails=$((fails + 1))
+  else echo "pass pad (control): two swapped expectations fail"; fi
+}
+
 fetch
 case "$what" in
-  all|acid2|mooneye) ;;
-  *) echo "usage: run.sh [all|acid2|mooneye]"; exit 2 ;;
+  all|acid2|mooneye|banks|sound|pad) ;;
+  *) echo "usage: run.sh [all|acid2|mooneye|banks|sound|pad]"; exit 2 ;;
 esac
 build "$CACHE/obj"
-[ "$what" = mooneye ] || acid2 "$CACHE/obj" ideal
+{ [ "$what" = all ] || [ "$what" = acid2 ]; } && acid2 "$CACHE/obj" ideal
+{ [ "$what" = all ] || [ "$what" = banks ]; } && banks "$CACHE/obj" ideal
+{ [ "$what" = all ] || [ "$what" = sound ]; } && sound "$CACHE/obj"
+{ [ "$what" = all ] || [ "$what" = pad ]; } && pad "$CACHE/obj"
+{ [ "$what" = all ] || [ "$what" = acid2 ] || [ "$what" = banks ]; } && build "$CACHE/obj_ddr" -DCARTMEM -CFLAGS -DCARTMEM
+{ [ "$what" = all ] || [ "$what" = banks ]; } && banks "$CACHE/obj_ddr" ddr2
 if [ "$what" = all ] || [ "$what" = acid2 ]; then
-  build "$CACHE/obj_ddr" -DCARTMEM -CFLAGS -DCARTMEM
   acid2 "$CACHE/obj_ddr" ddr2
   # S7: the colour correction changes the Game Boy Color picture
   "$CACHE/obj_ddr/Vsim_gb" --rom "$CACHE/cgb-acid2.gbc" --frames 400 --dump-frame 300 --correct --out "$CACHE/cgb-acid2-correct.ppm" \
@@ -105,5 +155,5 @@ if [ "$what" = all ] || [ "$what" = acid2 ]; then
     echo "FAIL cgb-acid2 (corrected): the colour correction does not change the picture"; fails=$((fails + 1))
   else echo "pass cgb-acid2 (corrected): the picture differs from the raw colours"; fi
 fi
-[ "$what" = acid2 ] || mooneye "$CACHE/obj"
+{ [ "$what" = all ] || [ "$what" = mooneye ]; } && mooneye "$CACHE/obj"
 [ $fails = 0 ] && echo "run.sh: all as expected" || { echo "run.sh: $fails not as expected"; exit 1; }

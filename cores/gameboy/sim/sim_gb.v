@@ -10,7 +10,10 @@ module sim_gb (
     input  wire        has_rtc,
     input  wire        has_ram,
     input  wire [2:0]  mbc_type,
-    input  wire [7:0]  buttons,          // start select b a down up left right, 1 = pressed
+    input  wire [7:0]  app_pad,          // gb_pad's sources (spec D8): the app's pad register, joysticks, keys
+    input  wire [4:0]  joy1,
+    input  wire [4:0]  joy2,
+    input  wire [63:0] keys,
     input  wire        boot_we,          // the app's write port of the boot ROM
     input  wire [11:0] boot_waddr,
     input  wire [7:0]  boot_wdata,
@@ -22,6 +25,9 @@ module sim_gb (
     output wire [3:0]  dmg_color,        // {isBg, paletteIndex, color[1:0]}
     output wire [9:0]  audio_l,
     output wire [9:0]  audio_r,
+    output wire [15:0] au_l,             // Game Bub's filter chain: 16 bit at 48 kHz, new on au_valid
+    output wire [15:0] au_r,
+    output wire        au_valid,
 `ifdef CARTMEM
     input  wire        ui_clk,
     input  wire        ui_rst,
@@ -106,15 +112,19 @@ module sim_gb (
     wire [7:0] gb_rdata = mem_rdata;
     wire       gb_valid = mem_valid;
 `endif
+    wire p_a, p_b, p_sel, p_sta, p_up, p_down, p_left, p_right;
+    gb_pad pad (.clk(clock), .joy1(joy1), .joy2(joy2), .keys(keys), .app(app_pad), .a(p_a), .b(p_b), .select(p_sel), .start(p_sta),
+                .up(p_up), .down(p_down), .left(p_left), .right(p_right));
     gb_TrxGameboy gb (
         .clock(clock), .reset(reset), .io_run(run), .io_isCgb(is_cgb),
         .io_cartConfig_hasRumble(1'b0), .io_cartConfig_hasRtc(has_rtc), .io_cartConfig_hasRam(has_ram),
         .io_cartConfig_mbcType(mbc_type), .io_cartConfig_enabled(1'b1),
-        .io_joypad_start(buttons[7]), .io_joypad_select(buttons[6]), .io_joypad_b(buttons[5]), .io_joypad_a(buttons[4]),
-        .io_joypad_down(buttons[3]), .io_joypad_up(buttons[2]), .io_joypad_left(buttons[1]), .io_joypad_right(buttons[0]),
+        .io_joypad_start(p_sta), .io_joypad_select(p_sel), .io_joypad_b(p_b), .io_joypad_a(p_a),
+        .io_joypad_down(p_down), .io_joypad_up(p_up), .io_joypad_left(p_left), .io_joypad_right(p_right),
         .io_ppu_pixel(pixel), .io_ppu_valid(pixel_valid), .io_ppu_hblank(hblank), .io_ppu_vblank(vblank), .io_ppu_lcdEnable(lcd_on),
         .io_ppu_dmgColor_isBg(dmg_color[3]), .io_ppu_dmgColor_paletteIndex(dmg_color[2]), .io_ppu_dmgColor_color(dmg_color[1:0]),
         .io_apu_left(audio_l), .io_apu_right(audio_r),
+        .io_audio_left(au_l), .io_audio_right(au_r), .io_audio_valid(au_valid),
         .io_bootRom_read(boot_rd), .io_bootRom_address(boot_addr), .io_bootRom_data(boot_q),
         .io_dataAccess_enable(mem_enable), .io_dataAccess_write(mem_write), .io_dataAccess_selectRom(mem_rom),
         .io_dataAccess_address(mem_addr), .io_dataAccess_dataWrite(mem_wdata), .io_dataAccess_dataRead(gb_rdata),

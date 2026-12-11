@@ -3,7 +3,7 @@
 // files, the Mooneye registers. Built and run by sim/run.sh.
 //
 //   tb_gb --rom FILE [--mode auto|dmg|cgb] [--latency N] [--frames N] [--dump-frame N --out FILE.ppm] [--mooneye]
-//         [--boot-dmg FILE] [--boot-cgb FILE] [--stats]
+//         [--boot-dmg FILE] [--boot-cgb FILE] [--stats] [--pad-test [--pad-swap]] [--audio FILE (s16le stereo at 48 kHz, the filter chain's output)]
 //
 // Exit: 0 pass (Mooneye registers 3/5/8/13/21/34) or done, 1 fail (registers 0x42), 2 timeout or error.
 #include "Vsim_gb.h"
@@ -69,6 +69,9 @@ int main(int argc, char** argv) {
     std::string mode = "auto";
     int latency = 1, frames = 600, dump_frame = -1;
     bool mooneye = false, stats = false, correct = false;
+    const char* audio_path = nullptr;
+    bool pad_test = false, pad_swap = false;
+    FILE* audio = nullptr;
     for (int i = 1; i < argc; i++) {
         std::string a = argv[i];
         auto next = [&]() -> const char* { if (i + 1 >= argc) { fprintf(stderr, "tb_gb: %s needs a value\n", a.c_str()); exit(2); } return argv[++i]; };
@@ -83,6 +86,9 @@ int main(int argc, char** argv) {
         else if (a == "--boot-cgb") boot_cgb = next();
         else if (a == "--stats") stats = true;
         else if (a == "--correct") correct = true;
+        else if (a == "--audio") audio_path = next();
+        else if (a == "--pad-test") pad_test = true;
+        else if (a == "--pad-swap") pad_swap = true;
         else if (a[0] == '+') {}
         else { fprintf(stderr, "tb_gb: unknown argument %s\n", a.c_str()); return 2; }
     }
@@ -93,8 +99,10 @@ int main(int argc, char** argv) {
 
     Verilated::commandArgs(argc, argv);
     Vsim_gb* t = new Vsim_gb;
+    if (audio_path && !(audio = fopen(audio_path, "wb"))) { fprintf(stderr, "tb_gb: cannot write %s\n", audio_path); return 2; }
+    bool last_au = false;
     t->is_cgb = cgb; t->has_rtc = cart.rtc; t->has_ram = cart.ram; t->mbc_type = cart.mbc;
-    t->buttons = 0; t->run = 0; t->reset = 1; t->mem_valid = 0; t->mem_rdata = 0xFF; t->boot_we = 0;
+    t->app_pad = 0; t->joy1 = 0; t->joy2 = 0; t->keys = 0; t->run = 0; t->reset = 1; t->mem_valid = 0; t->mem_rdata = 0xFF; t->boot_we = 0;
     t->rom_mask = cart.rom.size() - 1; t->ram_mask = cart.sram.size() - 1;
     uint64_t cycle = 0;
 #ifdef CARTMEM
@@ -199,6 +207,20 @@ int main(int argc, char** argv) {
     const uint64_t frame_clocks = 140448;                 // 70224 dots of 4 MHz on the 8 MHz clock
     const uint64_t limit = cycle + (uint64_t)frames * frame_clocks;
     int result = 2;
+    // S9 (--pad-test, with sim/pad/pad.asm): every source of gb_pad alone, then nothing; the program keeps reading FF00 into B (D-pad
+    // selected), C (buttons selected), D (none selected) and sets E = 0x5A once it runs. The expected bits come from spec D8 and the
+    // Game Boy's P1 register (Pan Docs), written here, not from gb_pad.v. --pad-swap swaps two expectations: the control, must fail.
+    struct PadCase { const char* name; int src, bit; int dpad, btn; };   // src 0 app, 1 joy1, 2 joy2, 3 keys; dpad/btn: the P1 bit (0-3) or -1
+    std::vector<PadCase> pads = {
+        {"app A", 0, 0, -1, 0}, {"app B", 0, 1, -1, 1}, {"app Select", 0, 2, -1, 2}, {"app Start", 0, 3, -1, 3},
+        {"app Up", 0, 4, 2, -1}, {"app Down", 0, 5, 3, -1}, {"app Left", 0, 6, 1, -1}, {"app Right", 0, 7, 0, -1},
+        {"joy1 up", 1, 0, 2, -1}, {"joy1 down", 1, 1, 3, -1}, {"joy1 left", 1, 2, 1, -1}, {"joy1 right", 1, 3, 0, -1}, {"joy1 fire", 1, 4, -1, 0},
+        {"joy2 up", 2, 0, 2, -1}, {"joy2 down", 2, 1, 3, -1}, {"joy2 left", 2, 2, 1, -1}, {"joy2 right", 2, 3, 0, -1}, {"joy2 fire", 2, 4, -1, 0},
+        {"Space", 3, 60, -1, 1}, {"F3", 3, 5, -1, 2}, {"F1", 3, 4, -1, 3},
+        {"nothing", -1, 0, -1, -1},
+    };
+    if (pad_swap) std::swap(pads[0].btn, pads[1].btn);
+    size_t pad_i = 0; uint64_t pad_due = 0; int pad_fails = 0; bool pad_running = false;
 
 #ifdef CARTMEM
     bool fb_wait = false; uint8_t fb_latest0 = 0;
@@ -235,6 +257,11 @@ int main(int argc, char** argv) {
         if (getenv("TB_TRACE") && cycle < (uint64_t)atoi(getenv("TB_TRACE")))
             fprintf(stderr, "c%llu en%d st%d req%d rom%d a%06X pc%04X\n", (unsigned long long)cycle, t->enable, t->stalled,
                     t->mem_enable, t->mem_rom, t->mem_addr, t->pc);
+        if (audio && t->au_valid && !last_au) {              // one stereo sample per rising edge of the filter chain's strobe
+            int16_t s[2] = {(int16_t)t->au_l, (int16_t)t->au_r};
+            fwrite(s, sizeof s, 1, audio);
+        }
+        last_au = t->au_valid;
         if (t->stalled) stall_clocks++;
         if (t->enable) enabled_clocks++;
         // picture
@@ -282,6 +309,28 @@ int main(int argc, char** argv) {
         }
 #endif
         last_hb = hb; last_vb = vb;
+        if (pad_test && (cycle % 4096) == 0) {
+            uint64_t r = t->regs;
+            int B = r >> 56 & 255, C = r >> 48 & 255, D = r >> 40 & 255, E = r >> 32 & 255;
+            if (!pad_running && E == 0x5A) { pad_running = true; pad_due = cycle + 200000; }
+            if (pad_running && cycle >= pad_due) {
+                if (pad_i > 0) {                          // check the case set 200000 clocks ago (8 frames of the program's loop and more)
+                    const PadCase& c = pads[pad_i - 1];
+                    int wb = 0x0F & ~(c.dpad >= 0 ? 1 << c.dpad : 0), wc = 0x0F & ~(c.btn >= 0 ? 1 << c.btn : 0);
+                    bool ok = (B & 0x3F) == (0x20 | wb) && (C & 0x3F) == (0x10 | wc) && (D & 0x3F) == 0x3F;
+                    fprintf(stderr, "%s pad %-11s B %02X C %02X D %02X\n", ok ? "pass" : "FAIL", c.name, B, C, D);
+                    pad_fails += !ok;
+                }
+                t->app_pad = 0; t->joy1 = 0; t->joy2 = 0; t->keys = 0;
+                if (pad_i == pads.size()) { result = pad_fails ? 1 : 0; break; }
+                const PadCase& c = pads[pad_i++];
+                if (c.src == 0) t->app_pad = 1 << c.bit;
+                if (c.src == 1) t->joy1 = 1 << c.bit;
+                if (c.src == 2) t->joy2 = 1 << c.bit;
+                if (c.src == 3) t->keys = 1ULL << c.bit;
+                pad_due = cycle + 200000;
+            }
+        }
         // Mooneye: B C D E H L = 3 5 8 13 21 34 (pass) or all 0x42 (fail)
         if (mooneye && (cycle % 4096) == 0) {
             uint64_t r = t->regs >> 16;          // B C D E H L
@@ -305,6 +354,7 @@ int main(int argc, char** argv) {
                 result == 0 ? "pass" : result == 1 ? "FAIL" : "timeout", (unsigned long long)cycle, frame_no,
                 (unsigned long long)requests, (unsigned long long)stall_clocks, cycle ? 100.0 * stall_clocks / cycle : 0.0, t->pc);
     t->final();
+    if (audio) fclose(audio);
     delete t;
     return result;
 }

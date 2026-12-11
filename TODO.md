@@ -8,7 +8,7 @@ One line per item; details in the specs and the history below.
 | 0.1 | Builder row in `trx64mc-builder` for this repository (the MultiCore session adds it) | done 2026-12-10; host `builder` set |
 | 0.2 | CoreExample audit findings to upstream ([docs/coreexample-audit.md](docs/coreexample-audit.md)) | checked against v0.1.2: all fixed or stated except A6 (partly) and A18 (open) |
 | 1 | `gameboy`: Game Bub vendored + generated, machine on an ideal memory (spec S1, S2, S6) | done 2026-12-10: acid2 pixel-exact, Mooneye baseline |
-| 2 | `gameboy`: cartridge in DDR2, mappers, picture, sound, input, saves, clock (S3-S10) | built 2026-12-10, not yet routed: Vivado (S3), S5 bank test, S8 sound, S9 pad bench open |
+| 2 | `gameboy`: cartridge in DDR2, mappers, picture, sound, input, saves, clock (S3-S10) | routed, S4-S9 pass on the bench (2026-12-11); S10 on the board |
 | 3 | `gameboy`: savestates (S11) | open |
 | 4 | `gameboy`: board session (S12) | open |
 | 5 | `gba`: fit gate G1 | open |
@@ -32,3 +32,5 @@ not a fork: an owner cannot fork his own repository).
 - 2026-12-10: `layer2_gameboy.v` drives the machine: own MMCM (8.388600 MHz), `gb_regs` (block `gb`, `rtl_check` agrees), cache on `c_*`,
   `gb_video` (LCD-off frame, colour correction, DMG palette) into `ddt_pixw`, Game Bub's audio filter to 48 kHz, `gb_pad`. App `gameboy.cc`:
   load, header, boot ROM choice, save file through the write-back service with the MBC3 clock, palette. acid2 pixel-exact on the board's path.
+- 2026-12-11: `gameboy` routed on the builder (WNS +0.251 ns, 19,103 LUT, 49 tiles). Benches added: mapper banks and MBC3 clock (S5),
+  sound channels (S8), pad and fallback (S9); `run.sh all` passes. `FROM` files of `chisel/` and `boot/` rewritten as TOML (lint).

@@ -1,8 +1,19 @@
-SameBoy (Lior Halphon), https://github.com/LIJI32/SameBoy
-commit ea667ad79aa28409f034b1fd6da7304e1844750d
-dmg_boot.bin, cgb_boot.bin, cgb_boot_fast.bin: built from BootROMs/*.asm with rgbds v1.0.4 (make build/bin/BootROMs/<name>.bin)
-licence: Expat (MIT), LICENSE-SameBoy
-sha256:
-6f64da4cecd7e54e2f928eb3e3ba7810a7a567d0d247cc71737d1771e073a916  dmg_boot.bin
-f767b8e7e510a255f81328c89dba6e0c996b370e1bc86aebb8584a7da47a5bba  cgb_boot.bin
-734fc76858bc6d78e724df75efe90146c612817f05c5a837409f9ea34c70e26e  cgb_boot_fast.bin
+# FROM: where the boot ROM images of this folder come from. Built by hand from the upstream sources; make_bootrom.py turns them into
+# ../rtl/gb_bootrom.v and ../app/lib/gb_bootroms.h.
+repository = "LIJI32/SameBoy"
+commit = "ea667ad79aa28409f034b1fd6da7304e1844750d"
+source = "BootROMs"
+what = "SameBoy (Lior Halphon) boot ROMs, built from BootROMs/*.asm with rgbds v1.0.4 (make build/bin/BootROMs/<name>.bin)"
+licence = "Expat (MIT), LICENSE-SameBoy"
+edits = []
+files = [
+  "dmg_boot.bin (from BootROMs/dmg_boot.asm)",
+  "cgb_boot.bin (from BootROMs/cgb_boot.asm)",
+  "cgb_boot_fast.bin (from BootROMs/cgb_boot_fast.asm)",
+  "LICENSE-SameBoy (from LICENSE)",
+]
+sha256 = [
+  "6f64da4cecd7e54e2f928eb3e3ba7810a7a567d0d247cc71737d1771e073a916  dmg_boot.bin",
+  "f767b8e7e510a255f81328c89dba6e0c996b370e1bc86aebb8584a7da47a5bba  cgb_boot.bin",
+  "734fc76858bc6d78e724df75efe90146c612817f05c5a837409f9ea34c70e26e  cgb_boot_fast.bin",
+]
