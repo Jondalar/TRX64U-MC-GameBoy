@@ -3,8 +3,8 @@
 // own 16.78 MHz clock (rtl/gba_clk.v); cartridge ROM, EWRAM and save memory in the DDR2 behind caches on the port c_* (rtl/gba_mem.v);
 // the BIOS, the user's own file, in block RAM (rtl/gba_bios.v); the picture as an RGB565 frame buffer in the DDR2 through the port e_*
 // (rtl/gba_video.v, rtl/gba_fbw.v) for the host's pixel layer; the sound at 48 kHz to the host's audio; the buttons from the app's
-// USB pad and the C64's joysticks and keys (rtl/gba_pad.v). The app's window: the common registers of blocks/ddt/ddt_regs.v (this core's
-// override: the frame buffers at 0x01C00000, below the ROM) and the core's own (rtl/gba_regs.v). The module has exactly the ports of the
+// USB pad and the C64's joysticks and keys (rtl/gba_pad.v). The app's window: the common registers of rtl/ddt_regs.v (this core's
+// copy: the frame buffers at 0x01C00000, below the ROM) and the core's own (rtl/gba_regs.v). The module has exactly the ports of the
 // contract (blocks/contract/layer2_ports.txt); tools/build_core.sh renames it to `layer2` and builds host and core as one bitstream.
 // What the core does not use sits at the idle value of the host's decoupler (MultiCore host/top.v): no drive, no IEC, no cartridge port.
 //

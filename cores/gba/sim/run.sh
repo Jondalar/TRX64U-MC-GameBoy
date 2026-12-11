@@ -55,7 +55,8 @@ fi
 git -C "$CACHE/gba-tests" checkout -q "$TESTS_COMMIT" || { echo "run.sh: the test programs are not at $TESTS_COMMIT (delete $CACHE/gba-tests)"; exit 2; }
 
 obj="$CACHE/obj"
-if [ ! -x "$obj/Vsim_gba" ] || [ -n "$(find "$HERE/sim_gba.v" "$HERE/tb_gba.cpp" "$CORE/rtl" "$CORE/rtl/gba_fbw.v" -newer "$obj/Vsim_gba" 2>/dev/null)" ]; then
+# the machine bench (every target but l2, which builds the board top itself)
+if [ "$what" != l2 ] && { [ ! -x "$obj/Vsim_gba" ] || [ -n "$(find "$HERE/sim_gba.v" "$HERE/tb_gba.cpp" "$CORE/rtl" -newer "$obj/Vsim_gba" 2>/dev/null)" ]; }; then
   verilator --cc --exe --build -O3 --x-assign fast --x-initial fast -Wno-fatal -Wno-lint -Wno-style --top-module sim_gba \
     -Mdir "$obj" "$HERE/sim_gba.v" "$CORE/rtl/gba_pad.v" "$CORE/rtl/gba_bios.v" "$CORE/rtl/gamebub_gba.sv" "$CORE/rtl/gba_mem.v" \
     "$CORE/rtl/gba_video.v" "$CORE/rtl/gba_fbw.v" "$HERE/tb_gba.cpp" \

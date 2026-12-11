@@ -19,7 +19,7 @@ service_period_ms = 16
 
 # 160 x 144 shown 3 x 3 (480 x 432), centred on 1920 x 1080 (the base's Scale row makes it larger); the host's layer reads rows of
 # w * 2 bytes back to back, so rtl/gb_fbw.v writes them so;
-# four buffers at the reset values of FB_BASE / FB_STRIDE (blocks/ddt/ddt_regs.v)
+# four buffers at the reset values of FB_BASE / FB_STRIDE (rtl/ddt_regs.v)
 [video]
 w = 160
 h = 144

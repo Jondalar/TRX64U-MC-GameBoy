@@ -60,3 +60,7 @@ not a fork: an owner cannot fork his own repository).
   buffers hold the right picture, in rows 704 bytes apart (the template's `blocks/ddt/ddt_pixw.v`, stride fixed to 352 pixels); the
   host's layer reads rows of w * 2 (320, GBA 480). Each core now has its own writer (`rtl/gb_fbw.v`, `rtl/gba_fbw.v`, rows back to
   back), the machine benches read as the host, `run.sh l2` checks the layout with the template's writer as a control. Audit A33.
+- 2026-12-11: sync to CoreExample v0.1.3 (A29, A32, A33 built upstream; `blocks/ddt/` removed). Before the merge each core took its
+  own copy of the template's `ddt_regs.v` (the GBA's former override, reset values as parameters) and `ddt_clk_load.v` into `rtl/`;
+  `ddt` left `blocks`. `sim/l2/l2.sh` runs without arguments as `ci/lint.sh core:<id>` calls it (GBA: a wrapper, skips without
+  GBA_BIOS); its writer control now sets the core's own writer to rows 352 pixels apart.

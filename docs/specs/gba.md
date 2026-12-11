@@ -29,8 +29,8 @@ time as BCD registers that the outside reads and writes (select 0 date, 1 status
 - Clock: own MMCM (`rtl/gba_clk.v`), 100 MHz x 31.625 / 4 / 47.125 = 16,777,188 Hz (-1.6 ppm).
 - DDR2 (MultiCore, 2026-12-11: a large SDK core may use 0x01000000-0x03FFFFFF while it runs; `__ram_disk` is the `tempdisk` library's on
   the Monolith board only, `__cart_rom` the C64 cartridge's): EWRAM 0x01000000-0x0103FFFF, save memory 0x01040000-0x0105FFFF, frame buffers
-  0x01C00000-0x01FFFFFF (the base reads frame buffers only below 0x02000000; `ddt_regs` override with the reset value as parameter, audit
-  A26), the image 0x02000000-0x03FFFFFF (32 MiB).
+  0x01C00000-0x01FFFFFF (the base reads frame buffers only below 0x02000000; `rtl/ddt_regs.v`, this core's copy, with the reset value as
+  parameter, audit A26), the image 0x02000000-0x03FFFFFF (32 MiB).
 - `rtl/gba_mem.v`: the three memory ports on `c_*`. ROM: an 8 KiB direct-mapped cache of 16-byte lines with a two-line prefetch on
   entering a new line; a halfword past the image reads as its address's low 16 bits. EWRAM: an 8 KiB write-through cache (writes go
   through an asynchronous FIFO; a read miss waits until it is empty), its data memory a halfword wide (written from both sides, see
@@ -110,12 +110,12 @@ time, so no header bytes are in the repository) start after the BIOS's intro (ab
   2000-2099 with leap days, month and year ends, weekday offsets, the round trip, the clock at load: saved plus the time off, saved
   when there is no wall clock, the wall clock when nothing is saved); the control that expects a saved clock unchanged fails.
 - l2 (`run.sh l2`, the bench `../../gameboy/sim/l2/` of both cores): `layer2_gba.v` itself, as `tools/build_core.sh` stages it (the
-  `ddt_regs` override applied), with the host's side as `blocks/host/top.v` gives it on the board and loaded in the app's order (the
+  core's `rtl/ddt_regs.v`), with the host's side as `blocks/host/top.v` gives it on the board and loaded in the app's order (the
   user's BIOS, jsmolka's `arm.gba`): the machine runs, counts frames, publishes a frame, its caches miss and stall; the app's stop holds
   it and its release lets it run on; the frames lie where the host's layer reads them (rows of w * 2 bytes from FB_BASE + b * FB_STRIDE,
   none outside, the newest buffer whole). Controls: `app_pause` back in the halt line fails four checks (it held the machine from
-  power-on: the first board start showed no BIOS intro); the template's writer `blocks/ddt/ddt_pixw.v` in place of `rtl/gba_fbw.v`
-  fails the layout check.
+  power-on: the first board start showed no BIOS intro); `rtl/gba_fbw.v` with the row stride of the template's old writer
+  (352 pixels, CoreExample v0.1.2 `blocks/ddt/ddt_pixw.v`) fails the layout check.
 - G4 caches (`run.sh mem`, `mem/make_mem.py`, `mem/check_mem.py`): the bench built a second time with an ideal memory in place of
   `gba_mem` (`sim_gba.v` `IDEAL`: ROM data the next clock, EWRAM and save two clocks after the request, never held). Five programs leave
   the same dump (EWRAM 256 KiB, the save memory, the picture) both ways: romwalk (a 2 MiB image: its upper MiB summed in order, 6,000

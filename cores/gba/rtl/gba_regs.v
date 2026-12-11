@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // The Game Boy Advance core's own registers, page 0 offsets 0x100-0x13F of the app's window (0x101A0000, app/gateware.toml block "gba"),
-// beside blocks/ddt/ddt_regs.v (which reads 0 there). Same bus timing as ddt_regs: the read data is registered one clock after `re`; the
+// beside rtl/ddt_regs.v (which reads 0 there). Same bus timing as ddt_regs: the read data is registered one clock after `re`; the
 // caller ORs `rdata` with ddt_regs' and takes ddt_regs' `ack`. Written for this core, after ../../gameboy/rtl/gb_regs.v.
 //
 //   100 CTRL       RW  b0 run (0: the machine is held in reset; the app sets it when BIOS and cartridge image are in place),

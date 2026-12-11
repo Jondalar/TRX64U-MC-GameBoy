@@ -3,7 +3,7 @@
 // The layer reads a buffer as rows of w * 2 bytes back to back (MultiCore coreapp video.cc: PX_STRIDE = VideoDesc::stride_bytes() =
 // w * 2, w from app/desc.toml [video]); so row r of buffer b is at fb_base + b * fb_stride + r * COLS * 2, nothing between the rows.
 // Written for this core: ../../gameboy/rtl/gb_fbw.v with this core's geometry. The sequencing is the one of the template's example
-// writer (blocks/ddt/ddt_pixw.v, rows of 352 pixels): a line into a line buffer on the machine's clock, a toggle to ui_clk, eight pixels a
+// writer (CoreExample v0.1.2 blocks/ddt/ddt_pixw.v, rows of 352 pixels): a line into a line buffer on the machine's clock, a toggle to ui_clk, eight pixels a
 // MIG command.
 //
 // The input is gba_video's dot stream; everything on the sys_clk side moves only on `dotst`. A row starts at the first dot without hblank

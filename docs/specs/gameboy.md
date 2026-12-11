@@ -68,8 +68,8 @@ Bench results (`sim/run.sh`, SameBoy boot ROMs):
   frames, publishes a frame through `e_*`, the PC moves; the app's stop holds it (STATUS held, no frame) and its release lets it run on.
   The frames lie where the host's layer reads them: buffer b at FB_BASE + b * FB_STRIDE, rows of w * 2 bytes back to back (w, h of
   `app/desc.toml` [video]; MultiCore coreapp `video.cc` PX_STRIDE), no `e_*` write outside, the newest buffer written whole. Controls:
-  `app_pause` back in the halt line fails four checks; the template's writer `blocks/ddt/ddt_pixw.v` (rows 352 pixels apart) in place of
-  `rtl/gb_fbw.v` fails the layout check. The benches above build their own top around the machine and never ran `layer2_gameboy.v`, and
+  `app_pause` back in the halt line fails four checks; `rtl/gb_fbw.v` with the row stride of the template's old writer (352 pixels,
+  CoreExample v0.1.2 `blocks/ddt/ddt_pixw.v`) fails the layout check. The benches above build their own top around the machine and never ran `layer2_gameboy.v`, and
   they read the frame buffer with the writer's 704-byte rows, not the host's: so the first board start was black (the halt line), the
   second noise (the rows). The machine benches now read rows of 320 bytes, as the host.
 - Game Bub's MBC1 used BANK2 as the RAM bank in mode 0 as well (Mooneye `mbc1/ram_256kb`, `bits_mode`); fixed in `chisel/src/trx/TrxMbc1.scala`.

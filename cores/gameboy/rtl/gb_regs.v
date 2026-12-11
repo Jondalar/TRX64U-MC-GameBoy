@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // The Game Boy core's own registers, page 0 offsets 0x100-0x17F of the app's window (0x101A0000, app/gateware.toml block "gb"), beside
-// blocks/ddt/ddt_regs.v (which reads 0 there). Same bus timing as ddt_regs: the read data is registered one clock after `re`; the caller
+// rtl/ddt_regs.v (which reads 0 there). Same bus timing as ddt_regs: the read data is registered one clock after `re`; the caller
 // ORs `rdata` with ddt_regs' and takes ddt_regs' `ack`. Written for this core.
 //
 //   100 CTRL      RW  b0 run (0: the machine is held in reset; the app sets it after the cartridge image is in the DDR2),

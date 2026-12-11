@@ -1,5 +1,5 @@
 # The Game Boy core as its app sees it in ue2emu (the layout of MultiCore's cores/ddt_novic/app/ue2emu.toml): the ID word and the reset values of
-# the register block (blocks/ddt/ddt_regs.v with the parameters of cores/gameboy/layer2_gameboy.v), the hand-over page the round starts it with.
+# the register block (rtl/ddt_regs.v with the parameters of cores/gameboy/layer2_gameboy.v), the hand-over page the round starts it with.
 name = "gameboy"
 id = "GBOY"                  # layer2_gameboy.v ID 32'h594F4247, byte 0 first
 board = "multicore"          # the ICAP loader answers 0x7A: the multicore profile, "Return to host menu"

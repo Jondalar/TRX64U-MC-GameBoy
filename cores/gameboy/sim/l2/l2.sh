@@ -2,13 +2,15 @@
 # SPDX-License-Identifier: CERN-OHL-S-2.0
 # The layer2 bench of one core (l2/tb_l2.cpp): its board top and RTL as tools/build_core.sh stages them for Vivado (overrides applied),
 # against the host's side; then two controls, each must fail: app_pause in the machine's halt line (the board fault of 2026-12-11: black,
-# silent) and the template's example writer blocks/ddt/ddt_pixw.v in place of the core's own (rows of 352 pixels where the host reads
-# w; the board fault of 2026-12-11: noise). Called by cores/gameboy/sim/run.sh l2 and cores/gba/sim/run.sh l2.
+# silent) and the core's frame writer with the row stride of the template's old writer, 352 pixels where the host reads w (the board
+# fault of 2026-12-11: noise). Called by cores/gameboy/sim/run.sh l2 and cores/gba/sim/run.sh l2; without arguments (ci/lint.sh
+# core:gameboy) it runs as run.sh l2, which fetches the ROM.
 #
 #   l2.sh <gameboy|gba> <cache dir> <rom> [<boot file>]
 set -euo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
 ROOT="$(cd "$HERE/../../../.." && pwd)"
+[ $# -eq 0 ] && exec "$HERE/../run.sh" l2
 id="$1"; cache="$(cd "$2" && pwd)/l2"; rom="$3"; boot="${4:-}"
 JOBS="${JOBS:-2}"
 case "$id" in gameboy) def=CORE_GB ;; gba) def=CORE_GBA ;; *) echo "l2.sh: core gameboy or gba"; exit 2 ;; esac
@@ -37,39 +39,42 @@ import sys, tomllib
 v = tomllib.load(open(sys.argv[1], "rb"))["video"]
 print("#define FB_W %du\n#define FB_H %du" % (v["w"], v["h"]))' "$ROOT/cores/$id/app/desc.toml" >> "$cache/l2top.h"
 
-build() {   # build <obj dir> <layer2 file>
+build() {   # build <obj dir> <layer2 file> <rtl files>
+  local obj="$1" top="$2"; shift 2
   verilator --cc --exe --build -O3 --x-assign fast --x-initial fast -Wno-fatal -Wno-lint -Wno-style --top-module "layer2_$id" \
-    -Mdir "$1" "$2" "${rtl[@]}" "$stage/blocks/ddt/ddt_regs.v" "$stage/blocks/ddt/ddt_pixw.v" "$stage/blocks/ddt/ddt_clk_load.v" \
-    "$HERE/unisim.v" "$HERE/tb_l2.cpp" -CFLAGS "-O2 -I$cache" -j "$JOBS" > "$1.log" 2>&1 \
-    || { tail -20 "$1.log"; echo "l2.sh: the bench does not build"; exit 2; }
+    -Mdir "$obj" "$top" "$@" "$HERE/unisim.v" "$HERE/tb_l2.cpp" -CFLAGS "-O2 -I$cache" -j "$JOBS" > "$obj.log" 2>&1 \
+    || { tail -20 "$obj.log"; echo "l2.sh: the bench does not build"; exit 2; }
 }
 boot_args=()
 [ -n "$boot" ] && boot_args=(--boot "$boot")
 
 fails=0
-build "$cache/obj" "$stage/cores/$id/layer2_$id.v"
+build "$cache/obj" "$stage/cores/$id/layer2_$id.v" "${rtl[@]}"
 if nice -n 15 "$cache/obj/Vlayer2_$id" --rom "$rom" "${boot_args[@]+"${boot_args[@]}"}" > "$cache/run.log" 2>&1; then
   sed 's/^/  /' "$cache/run.log"; echo "pass l2 $id: the board top runs, draws and freezes"
 else
   sed 's/^/  /' "$cache/run.log"; echo "FAIL l2 $id"; fails=1
 fi
 
-# a control: the staged top with one change (sed expression), must fail
-control() {   # control <name> <sed expression> <what it is>
-  local d="$cache/mut_$1"
+# a control: one staged file of the core with one change (sed expression), must fail
+control() {   # control <name> <file of the core: layer2_<id>.v or rtl/...> <sed expression> <what it is>
+  local d="$cache/mut_$1" f="$2" top="$stage/cores/$id/layer2_$id.v" files=() r
   mkdir -p "$d"
-  sed -E "$2" "$stage/cores/$id/layer2_$id.v" > "$d/layer2_$id.v"
-  if cmp -s "$stage/cores/$id/layer2_$id.v" "$d/layer2_$id.v"; then
-    echo "FAIL l2 $id (control $1): the change found nothing to change (the control is vacuous)"; fails=1; return
+  sed -E "$3" "$stage/cores/$id/$f" > "$d/$(basename "$f")"
+  if cmp -s "$stage/cores/$id/$f" "$d/$(basename "$f")"; then
+    echo "FAIL l2 $id (control $1): the change found nothing in $f (the control is vacuous)"; fails=1; return
   fi
-  build "$d/obj" "$d/layer2_$id.v"
+  [ "$f" = "layer2_$id.v" ] && top="$d/layer2_$id.v"
+  for r in "${rtl[@]}"; do if [ "$r" = "$stage/cores/$id/$f" ]; then files+=("$d/$(basename "$f")"); else files+=("$r"); fi; done
+  build "$d/obj" "$top" "${files[@]}"
   if nice -n 15 "$d/obj/Vlayer2_$id" --rom "$rom" "${boot_args[@]+"${boot_args[@]}"}" > "$d/run.log" 2>&1; then
-    echo "FAIL l2 $id (control $1): $3 passes"; fails=1
+    echo "FAIL l2 $id (control $1): $4 passes"; fails=1
   else
-    echo "pass l2 $id (control $1): $3 fails ($(grep -c '^FAIL ' "$d/run.log") checks)"
+    echo "pass l2 $id (control $1): $4 fails ($(grep -c '^FAIL ' "$d/run.log") checks)"
   fi
 }
-control halt 's/^( *wire +halt = c64_halt_req \| mc_halt_s\[1\] \| machine_ctl\[1\] \| ctrl\[1\]);/\1 | app_pause;/' \
+control halt "layer2_$id.v" 's/^( *wire +halt = c64_halt_req \| mc_halt_s\[1\] \| machine_ctl\[1\] \| ctrl\[1\]);/\1 | app_pause;/' \
   "app_pause in the halt line"
-control writer 's/^( *)gba?_fbw #\(/\1ddt_pixw #(/' "the template's writer (rows of 352 pixels)"
+case "$id" in gameboy) fbw=rtl/gb_fbw.v ;; gba) fbw=rtl/gba_fbw.v ;; esac
+control stride "$fbw" 's/^( *wire \[26:0\] row_off = u_row \* )COLS;/\1352;/' "the writer's rows 352 pixels apart (the template's old writer)"
 exit $fails

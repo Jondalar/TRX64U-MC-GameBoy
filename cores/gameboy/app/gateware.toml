@@ -1,4 +1,4 @@
-# TOML A of the Game Boy core (T239.3 D55 of MultiCore): the gateware's registers as capabilities. Two register blocks share the window: blocks/ddt/ddt_regs.v
+# TOML A of the Game Boy core (T239.3 D55 of MultiCore): the gateware's registers as capabilities. Two register blocks share the window: rtl/ddt_regs.v
 # with the parameters of cores/gameboy/layer2_gameboy.v (ID "GBOY", 144 lines, rows of 352 pixels) and the core's own rtl/gb_regs.v (block "gb", 0x100-0x17F).
 # The host decodes 0x101A0000-0x101AFFFF to the core's window cw_*, so a register's offset is its address minus 0x101A0000. The ddt blocks are taken from
 # MultiCore's cores/ddt_novic/app/gateware.toml.

@@ -6,12 +6,12 @@ short        = "GBOY"
 version      = "0.1.0"
 experimental = true                      # until the board test of T279.1 S6
 # the blocks the gateware reads (each blocks/<name>/, staged by tools/build_core.sh): a change in another block does not move this core's key
-blocks       = ["host", "common", "gideon", "icepi", "tools", "ddt"]
+blocks       = ["host", "common", "gideon", "icepi", "tools"]
 # the host's build switches (MultiCore's mono_env): TRX_FEATURES = the host blocks besides the core (uci, jtag, streams), TRX_DEFS = Verilog
 # defines for the whole design. The network stays in (no NO_NET).
 features     = "jtag"
 defs         = ""
 # the core's RTL besides layer2_gameboy.v, read in this order by build.tcl (gamebub_gb.sv and gb_bootrom.v are generated: chisel/generate.sh,
 # boot/make_bootrom.py)
-rtl          = ["rtl/gamebub_gb.sv", "rtl/gb_bootrom.v", "rtl/gb_clk.v", "rtl/gb_regs.v", "rtl/gb_pad.v", "rtl/gb_video.v", "rtl/gb_fbw.v", "rtl/gb_cartmem.v"]
+rtl          = ["rtl/ddt_regs.v", "rtl/ddt_clk_load.v", "rtl/gamebub_gb.sv", "rtl/gb_bootrom.v", "rtl/gb_clk.v", "rtl/gb_regs.v", "rtl/gb_pad.v", "rtl/gb_video.v", "rtl/gb_fbw.v", "rtl/gb_cartmem.v"]
 icon         = "logo/icon.rgb565"

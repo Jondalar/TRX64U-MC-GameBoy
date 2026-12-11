@@ -1,5 +1,7 @@
 // T168: the register block of the two DDT cores (ddt_mandel, ddt_novic), the part of the TRX IO block (trx64/trx_io.v, the bytes at 0x101A0000 in the
 // app's window cw_*) that the generic core application uses. Written for this project (TREX), no upstream code; the layout is zx_regs.v's and null_regs.v's.
+// This core's copy of the template's example block (CoreExample v0.1.2 blocks/ddt/ddt_regs.v, from MultiCore cores/ddt_mandel/trx), with FB_BASE
+// and FB_STRIDE as parameters; the template's later releases have it as cores/example/rtl/example_regs.v.
 //   000-003 ID        the core's ID (parameter ID; "DDTM" / "DDTN"), byte 0 first
 //   004 CAPS 0xC0     b6 page 6 (pixel layer), b7 RGB565 pixel layer: the host's, forwarded below
 //   005 CAPS2 0x02    b1 BUILD is there
@@ -23,7 +25,7 @@ module ddt_regs #(
     parameter [31:0] ID = 32'h4D544444,         // "DDTM", byte 0 first
     parameter [15:0] GEOM_LINES = 16'd256,
     parameter [15:0] PIX_W = 16'd352,
-    parameter [31:0] FB_BASE = 32'h01D00000,    // override (cores/gba): the reset values of FB_BASE and FB_STRIDE as parameters
+    parameter [31:0] FB_BASE = 32'h01D00000,    // this core's copy: the reset values of FB_BASE and FB_STRIDE as parameters
     parameter [31:0] FB_STRIDE = 32'h00100000
 ) (
     input  wire        clk,                         // cpu_clk
