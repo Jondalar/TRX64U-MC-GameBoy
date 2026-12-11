@@ -9,8 +9,10 @@
 #   cores/gameboy/sim/run.sh acid2      only acid2
 #   cores/gameboy/sim/run.sh mooneye    only Mooneye
 #   cores/gameboy/sim/run.sh banks      only the mapper bench (banks/): MBC1/2/3/5 images, every bank holding its number, on the ideal
-#                                       memory and through the cache; the MBC3 clock; the control (an MBC5 image with an MBC1 header) must fail
-#   cores/gameboy/sim/run.sh sound      only the sound bench (sound/): each channel alone shows its frequency at the 48 kHz output, then silence
+#                                       memory and through the cache; the MBC3 clock; two of them again as Game Boy Color programs at
+#                                       double speed; the control (an MBC5 image with an MBC1 header) must fail
+#   cores/gameboy/sim/run.sh sound      only the sound bench (sound/): each channel alone shows its frequency at the 48 kHz output, then silence;
+#                                       again as a Game Boy Color program at double speed (the sound must not change)
 #   cores/gameboy/sim/run.sh pad        only the button bench (pad/): every source of gb_pad alone reaches its bit of P1; the control (two
 #                                       expectations swapped) must fail
 #   BOOT_DMG=... BOOT_CGB=...           the user's own boot ROM files instead of SameBoy's (never committed)
@@ -98,13 +100,14 @@ banks() {   # banks <obj dir> <label>
   if [ ! -f "$b/control.gb" ] || [ "$HERE/banks/make_banks.py" -nt "$b/control.gb" ] || [ "$HERE/banks/banks.asm" -nt "$b/control.gb" ]; then
     need rgbasm "brew install rgbds"
     rm -f "$b"/*.gb; interp
-    python3 -I "$HERE/banks/make_banks.py" "$b/banks.bin" "$b"
-    for f in "$b"/*.gb; do rgbfix -v -t BANKS "$f"; done
+    python3 -I "$HERE/banks/make_banks.py" "$b/banks.bin" "$b" || { echo "run.sh: make_banks.py failed"; exit 2; }
+    for f in "$b"/*.gb; do rgbfix -v -t BANKS "$f" || exit 2; done
   fi
   for f in "$b"/*.gb; do
     local n want=pass got; n=$(basename "$f" .gb)
     [ "$n" = control ] && want=fail
-    "$tb" --rom "$f" --mode dmg --frames 600 --mooneye > /dev/null 2>&1 && got=pass || { [ $? = 1 ] && got=fail || got=timeout; }
+    local mode=dmg; case "$n" in *_2x) mode=cgb ;; esac
+    "$tb" --rom "$f" --mode $mode --frames 600 --mooneye > /dev/null 2>&1 && got=pass || { [ $? = 1 ] && got=fail || got=timeout; }
     if [ "$got" = "$want" ]; then echo "pass banks $n ($label): $got as expected"
     else echo "FAIL banks $n ($label): $got, expected $want"; fails=$((fails + 1)); fi
   done
@@ -114,19 +117,27 @@ interp() {   # the table interpreter of banks/, assembled once
   need rgbasm "brew install rgbds"
   mkdir -p "$CACHE/banks"
   [ -f "$CACHE/banks/banks.bin" ] && [ "$CACHE/banks/banks.bin" -nt "$HERE/banks/banks.asm" ] && return 0
-  rgbasm -o "$CACHE/banks/banks.o" "$HERE/banks/banks.asm" && rgblink -o "$CACHE/banks/banks.bin" "$CACHE/banks/banks.o"
+  # called inside && lists, where set -e does not hold: a failure ends the run here
+  rgbasm -o "$CACHE/banks/banks.o" "$HERE/banks/banks.asm" && rgblink -o "$CACHE/banks/banks.bin" "$CACHE/banks/banks.o" \
+    || { echo "run.sh: banks.asm does not assemble"; exit 2; }
 }
 
 sound() {   # sound <obj dir>
   interp
-  python3 -I "$HERE/sound/make_sound.py" "$CACHE/banks/banks.bin" "$CACHE/sound.gb" && rgbfix -v -t SOUND "$CACHE/sound.gb"
+  python3 -I "$HERE/sound/make_sound.py" "$CACHE/banks/banks.bin" "$CACHE/sound.gb" && rgbfix -v -t SOUND "$CACHE/sound.gb" || exit 2
+  python3 -I "$HERE/sound/make_sound.py" "$CACHE/banks/banks.bin" "$CACHE/sound_2x.gb" --double && rgbfix -v -t SOUND "$CACHE/sound_2x.gb" || exit 2
   "$1/Vsim_gb" --rom "$CACHE/sound.gb" --mode dmg --frames 420 --audio "$CACHE/sound.raw" > /dev/null 2>&1 || true
   python3 -I "$HERE/sound/check_sound.py" "$CACHE/sound.raw" || fails=$((fails + 1))
+  # SameBoy's fast colour boot: the animated one plays its own sound and outlasts the window
+  "$1/Vsim_gb" --rom "$CACHE/sound_2x.gb" --mode cgb --frames 600 --boot-cgb "$CORE/boot/cgb_boot_fast.bin" --audio "$CACHE/sound_2x.raw" \
+    > /dev/null 2>&1 || true
+  echo "sound at double speed (Game Boy Color):"
+  python3 -I "$HERE/sound/check_sound.py" "$CACHE/sound_2x.raw" || fails=$((fails + 1))
 }
 
 pad() {   # pad <obj dir>
   need rgbasm "brew install rgbds"
-  rgbasm -o "$CACHE/pad.o" "$HERE/pad/pad.asm" && rgblink -o "$CACHE/pad.gb" "$CACHE/pad.o" && rgbfix -v -p 0 -t PAD "$CACHE/pad.gb"
+  rgbasm -o "$CACHE/pad.o" "$HERE/pad/pad.asm" && rgblink -o "$CACHE/pad.gb" "$CACHE/pad.o" && rgbfix -v -p 0 -t PAD "$CACHE/pad.gb" || exit 2
   "$1/Vsim_gb" --rom "$CACHE/pad.gb" --mode dmg --frames 900 --pad-test 2>&1 | grep -E '^(pass|FAIL) pad' || true
   "$1/Vsim_gb" --rom "$CACHE/pad.gb" --mode dmg --frames 900 --pad-test > /dev/null 2>&1 || { echo "FAIL pad: not every source as expected"; fails=$((fails + 1)); }
   if "$1/Vsim_gb" --rom "$CACHE/pad.gb" --mode dmg --frames 900 --pad-test --pad-swap > /dev/null 2>&1; then

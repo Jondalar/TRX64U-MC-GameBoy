@@ -52,9 +52,12 @@ Bench results (`sim/run.sh`, SameBoy boot ROMs):
   for banks past the size, the MBC2 A8 rule, MBC3 bit 7, the RAM banks, MBC1 mode 1's 0x0000 region, RAM disabled, and the MBC3 clock
   (23:59:59 day 511 rolls over to day 0 with the carry; latched values hold). Expected values come from a Pan Docs model in
   `make_banks.py`. All pass on the ideal memory and through the cache and DDR2 model; the control (an MBC5 image whose header says MBC1)
-  fails as it must.
+  fails as it must. Two of them (`mbc3_2m` with the clock, `mbc5_8m`) run again as Game Boy Color programs that switch to double speed
+  first (KEY1 + STOP, then KEY1 b7 checked; the waits count twice the rounds): both pass, on the ideal memory and through the DDR2 model.
 - S8 (`run.sh sound`, `sim/sound/`): square 1 at 439.9 Hz, square 2 at 879.4 Hz, wave at 520.3 Hz, noise at 258.1 Hz on both sides
-  (expected 439.8 / 879.7 / 520.1 / 258.0 Hz), every channel off is silent (rms 0).
+  (expected 439.8 / 879.7 / 520.1 / 258.0 Hz), every channel off is silent (rms 0). The same program at double speed in Game Boy Color
+  mode gives the same frequencies (the sound does not follow the CPU's speed); it runs with SameBoy's fast colour boot, whose animated
+  boot plays its own sound into the window.
 - S9 (`run.sh pad`, `sim/pad/`): the app's eight bits, both joysticks (fire = A) and the keys Space, F3, F1 give the right select-line
   nibbles, nothing pressed reads all released; with two expectations swapped the run fails.
 - Game Bub's MBC1 used BANK2 as the RAM bank in mode 0 as well (Mooneye `mbc1/ram_256kb`, `bits_mode`); fixed in `chisel/src/trx/TrxMbc1.scala`.

@@ -5,7 +5,8 @@
 ;   0                     end: the pass signature
 ;   1, addr lo, hi, v     write v to addr
 ;   2, addr lo, hi, v     read addr, it must be v (else the fail signature, with A = the low byte of the table position)
-;   3, n                  wait n x 65536 loop rounds (7 M-cycles each: 0.4375 s)
+;   3, n                  wait n x 65536 loop rounds (7 M-cycles each: 0.4375 s, half that at double speed)
+;   4                     switch to double speed (Game Boy Color: KEY1 and STOP); KEY1 b7 must then say double speed
 ;
 ; The signatures are Mooneye's: B C D E H L = 3 5 8 13 21 34 for pass, all 0x42 for fail (tb_gb --mooneye).
 
@@ -31,6 +32,8 @@ next:
     jr z, op_check
     dec a
     jr z, op_wait
+    dec a
+    jr z, op_speed
     jr on_fail
 op_write:
     ld e, [hl]
@@ -62,6 +65,16 @@ op_wait:
     jr nz, .inner
     dec c
     jr nz, .outer
+    jr next
+op_speed:
+    ld a, $30
+    ldh [$FF00], a                ; no button line selected: STOP switches the speed instead of waiting for a button
+    ld a, 1
+    ldh [$FF4D], a
+    stop
+    ldh a, [$FF4D]
+    bit 7, a
+    jr z, on_fail
     jr next
 on_pass:
     ld b, 3

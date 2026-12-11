@@ -11,8 +11,8 @@ One line per item; details in the specs and the history below.
 | 2 | `gameboy`: cartridge in DDR2, mappers, picture, sound, input, saves, clock (S3-S10) | routed, S4-S9 pass on the bench (2026-12-11); S10 on the board |
 | 3 | `gameboy`: savestates (S11) | open |
 | 4 | `gameboy`: board session (S12) | open |
-| 5 | `gba`: fit gate G1 | open |
-| 6 | `gba`: the rest per spec, only after G1 is go | open |
+| 5 | `gba`: fit gate G1 | yosys: over (about 37k of 32.6k LUT); Vivado run open, then go/no-go with Alex |
+| 6 | `gba`: the rest per spec | built ahead of G1 (2026-12-11, Alex: "bis zum fertigen gba"): machine, memories, app, bench; G6-G8, G10, G11 open |
 
 Not built by decision (Alex, 2026-12-10): Super Game Boy, mappers other than MBC1/2/3/5, rewind, cheats, link cable; for `gba` also
 savestates, 2x resolution, shaders, sensors. Untested by decision: the GitHub-fork behaviour of CoreExample (this repository is a copy,
@@ -34,3 +34,5 @@ not a fork: an owner cannot fork his own repository).
   load, header, boot ROM choice, save file through the write-back service with the MBC3 clock, palette. acid2 pixel-exact on the board's path.
 - 2026-12-11: `gameboy` routed on the builder (WNS +0.251 ns, 19,103 LUT, 49 tiles). Benches added: mapper banks and MBC3 clock (S5),
   sound channels (S8), pad and fallback (S9); `run.sh all` passes. `FROM` files of `chisel/` and `boot/` rewritten as TOML (lint).
+- 2026-12-11: pipeline green, pre-release `gameboy-51666005`. The app had not compiled (string helpers the SDK lacks; lint's dry run does
+  not compile, audit A27). Game Boy Color at double speed: mapper bench (with the MBC3 clock) and sound bench pass.

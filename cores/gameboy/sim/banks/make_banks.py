@@ -4,8 +4,9 @@
 # number at offset 0, with a table for banks.asm's interpreter. The expected values come from the mapper model below, written from the
 # mappers' documented behaviour (Pan Docs), not from Game Bub's code.
 #
-#   make_banks.py INTERPRETER.gb OUTDIR     writes OUTDIR/<name>.gb for every image of IMAGES and OUTDIR/control.gb (S5's control: an MBC5
-#                                           image whose header says MBC1; its table must fail)
+#   make_banks.py INTERPRETER.gb OUTDIR     writes OUTDIR/<name>.gb for every image of IMAGES, OUTDIR/<name>_2x.gb for those of DOUBLE
+#                                           (Game Boy Color programs that switch to double speed first, S2) and OUTDIR/control.gb (S5's
+#                                           control: an MBC5 image whose header says MBC1; its table must fail)
 # rgbfix (rgbds) then fixes logo and checksums (run.sh).
 import random
 import sys
@@ -13,6 +14,7 @@ import sys
 TABLE = 0x0200
 
 # name, header type, ROM banks, RAM bytes, steps
+DOUBLE = ("mbc3_2m", "mbc5_8m")
 IMAGES = [
     ("mbc1_512k", 0x03, 32, 32768),
     ("mbc1_2m", 0x03, 128, 8192),
@@ -105,8 +107,10 @@ class Mapper:
 
 
 class Table:
-    def __init__(self, m):
-        self.m, self.b = m, bytearray()
+    def __init__(self, m, double=False):
+        self.m, self.b, self.f = m, bytearray(), 2 if double else 1
+        if double:
+            self.b.append(4)                                  # double speed first; the waits count twice the rounds
 
     def w(self, a, v):
         self.m.write(a, v)
@@ -121,7 +125,7 @@ class Table:
         self.c(0x4001)
 
     def wait(self, n):
-        self.b += bytes([3, n])
+        self.b += bytes([3, n * self.f])
 
 
 def rom_steps(t, kind, banks, rng):
@@ -228,13 +232,13 @@ def rtc_steps(t):
     t.b.extend([1, 0x00, 0x40, m.ram_bank, 1, 0x00, 0x00, 0x00])
 
 
-def build(interp, kind, htype, banks, ram, seed):
+def build(interp, kind, htype, banks, ram, seed, double=False):
     rng = random.Random(seed)
     img = bytearray(banks * 0x4000)
     for b in range(banks):
         img[b * 0x4000:b * 0x4000 + 2] = bytes([b & 255, b >> 8])
     m = Mapper(kind, banks, ram)
-    t = Table(m)
+    t = Table(m, double)
     rom_steps(t, kind, banks, rng)
     if kind == "mbc1":
         mbc1_zero_region(t, banks)
@@ -249,6 +253,8 @@ def build(interp, kind, htype, banks, ram, seed):
     img[0x147] = htype
     img[0x148] = (banks // 2).bit_length() - 1
     img[0x149] = RAM_CODE[ram]
+    if double:
+        img[0x143] = 0x80                                     # a Game Boy Color program (the bench runs it in that mode)
     if kind == "mbc1":                                        # mode 1 maps 0x20/0x40/0x60 at 0x0000: the same code there
         for b in (0x20, 0x40, 0x60):
             if b < banks:
@@ -263,6 +269,10 @@ def main():
     out = sys.argv[2]
     for i, (name, htype, banks, ram) in enumerate(IMAGES):
         open(f"{out}/{name}.gb", "wb").write(build(interp, KIND[htype], htype, banks, ram, i))
+    # Game Boy Color at double speed: the clock cartridge (its waits keep their time) and the largest image
+    for i, (name, htype, banks, ram) in enumerate(IMAGES):
+        if name in DOUBLE:
+            open(f"{out}/{name}_2x.gb", "wb").write(build(interp, KIND[htype], htype, banks, ram, 100 + i, double=True))
     ctl = build(interp, "mbc5", 0x1B, 16, 8192, 99)
     ctl[0x147] = 0x03                                         # the header says MBC1: S5's control
     open(f"{out}/control.gb", "wb").write(ctl)

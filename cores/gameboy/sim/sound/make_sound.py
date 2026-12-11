@@ -18,10 +18,10 @@ PARTS = [
 WAIT = 2                                                # 2 x 0.4375 s a part
 
 
-def table():
-    b = bytearray()
+def table(double):
+    b = bytearray([4] if double else [])                 # double speed first: the waits count twice the rounds
     w = lambda r, v: b.extend([1, r & 255, 0xFF, v])
-    wait = lambda: b.extend([3, WAIT])
+    wait = lambda: b.extend([3, WAIT * (2 if double else 1)])
     w(0x26, 0x00)                                        # the boot ROM's sound off, then a silence that marks the start
     wait()
     w(0x26, 0x80); w(0x24, 0x77); w(0x25, 0xFF)          # NR52 on, NR50 full volume, NR51 every channel to both sides
@@ -46,16 +46,21 @@ def table():
 
 
 def main():
-    if len(sys.argv) != 3:
-        sys.exit("usage: make_sound.py INTERPRETER.bin OUT.gb")
+    double = "--double" in sys.argv
+    args = [a for a in sys.argv[1:] if a != "--double"]
+    if len(args) != 2:
+        sys.exit("usage: make_sound.py INTERPRETER.bin OUT.gb [--double]")
+    sys.argv[1:] = args
     img = bytearray(0x8000)
     interp = open(sys.argv[1], "rb").read()
     img[:len(interp)] = interp[:0x4000]
-    t = table()
+    t = table(double)
     img[TABLE:TABLE + len(t)] = t
     img[0x147] = 0x00
     img[0x148] = 0x00
     img[0x149] = 0x00
+    if double:
+        img[0x143] = 0x80                                # a Game Boy Color program at double speed: the sound must not change
     open(sys.argv[2], "wb").write(img)
 
 
