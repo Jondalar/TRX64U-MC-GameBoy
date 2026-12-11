@@ -1,0 +1,391 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// The code of the Game Boy Advance core (the library `gba` of app/sdk.toml, the hooks desc.toml names). docs/specs/gba.md is the spec.
+//   gba.load PATH    a cartridge file (.gba): the user's BIOS from roms/gba_bios.bin into the core's block RAM (D2: there is no built-in one),
+//                    the image into the DDR2 at 0x02000000, the save memory from saves/<name>.sav into the DDR2 at 0x01040000, the save
+//                    type and the cartridge clock (D4), the clock from the save file or the wall clock (D5); the machine runs
+//   gba.poll         every 100 ms: a write to the save memory marks the save file (the base's write-back service writes it, the setting
+//                    "Save Changed Cartridge"); the cartridge clock is read for the save
+//   gba.cartridge    state: the cartridge's file name
+//   gba.save         state: the save type found
+// Save type and clock as Game Bub's firmware finds them (upstream-src/gamebub/firmware/handheld/src/bitstream/gba, GPL-3.0-only; the table
+// and the strings are facts taken from it, the code is written here): first the game database by the header's game code, else the
+// library strings of the image (EEPROM_V, SRAM_V, SRAM_F_V, FLASH_V, FLASH512_V, FLASH1M_V at a 4-byte boundary).
+// The save file is Game Bub's: the save memory (SRAM 32 KiB, Flash 64 / 128 KiB, EEPROM 8 KiB, whose first 512 bytes are a small EEPROM's), for a
+// cartridge with a clock 16 bytes behind it: year, month, day, weekday, hour, minute, second, status (BCD as the S-3511A), then the time of
+// writing as a 64-bit Unix time.
+// Registers: drvtab.h from gateware.toml (DRV_<block>_<property>_ADDR), relative to the core window; the layout is rtl/gba_regs.v's.
+#include <stddef.h>
+#include <stdint.h>
+#include "libapi.h"
+#include "libfmt.h"
+#include "core_hooks.h"
+#include "drvtab.h"
+#include "gba_clock.h"
+
+namespace {
+
+const LibApi *g_api;
+
+// text into a fixed buffer: `*p` is the next position, the text stays 0-terminated and is cut at the buffer's end (the SDK has no such helper)
+void str_add(char *b, int n, int *p, const char *s)
+{
+    while (*s && *p < n - 1) b[(*p)++] = *s++;
+    if (*p < n) b[*p] = 0;
+}
+
+enum : uint32_t {
+    ROM_OFF = 0x01000000, SAVE_OFF = 0x040000,         // DDR2 window offsets (0x01000000 + off): rtl/gba_mem.v ROM_BASE, BK_BASE
+    ROM_MAX = 32u << 20, BIOS_BYTES = 16384, RTC_BYTES = 16,
+};
+
+enum SaveType : uint8_t { S_NONE, S_SRAM, S_FLASH64, S_FLASH128, S_EEPROM, S_EEPROM512 };
+const char *const SAVE_NAMES[] = { "no save", "SRAM", "Flash 64 KiB", "Flash 128 KiB", "EEPROM", "EEPROM 512 B" };
+const uint32_t SAVE_SIZES[] = { 0, 32768, 65536, 131072, 8192, 512 };
+
+// gba_regs CTRL b6:1 for a save type (Game Bub's EmulatedCartridge.Config): b3 EEPROM size found by the game, b4 the larger size,
+// b6:5 the type (1 SRAM, 2 Flash, 3 EEPROM)
+uint8_t save_bits(SaveType t)
+{
+    switch (t) {
+    case S_SRAM: return 1 << 5;
+    case S_FLASH64: return 2 << 5;
+    case S_FLASH128: return 2 << 5 | 1 << 4;
+    case S_EEPROM: return 3 << 5 | 1 << 3;
+    case S_EEPROM512: return 3 << 5;
+    default: return 0;
+    }
+}
+
+// Game Bub's game database (game_db.rs): the games whose save type or clock the strings do not tell. The cartridges' sensors and
+// rumble are not emulated here (spec D4); their save types are.
+struct GameEntry { char code[5]; SaveType save; bool rtc; };
+const GameEntry GAME_DB[] = {
+    { "AXPJ", S_FLASH128, true }, { "AXPE", S_FLASH128, true }, { "AXPP", S_FLASH128, true }, { "AXPI", S_FLASH128, true },   // Pokemon Sapphire
+    { "AXPS", S_FLASH128, true }, { "AXPD", S_FLASH128, true }, { "AXPF", S_FLASH128, true },
+    { "AXVJ", S_FLASH128, true }, { "AXVP", S_FLASH128, true }, { "AXVE", S_FLASH128, true }, { "AXVI", S_FLASH128, true },   // Pokemon Ruby
+    { "AXVS", S_FLASH128, true }, { "AXVD", S_FLASH128, true }, { "AXVF", S_FLASH128, true },
+    { "BPEJ", S_FLASH128, true }, { "BPEE", S_FLASH128, true }, { "BPEP", S_FLASH128, true }, { "BPEI", S_FLASH128, true },   // Pokemon Emerald
+    { "BPES", S_FLASH128, true }, { "BPED", S_FLASH128, true }, { "BPEF", S_FLASH128, true },
+    { "BKAJ", S_FLASH128, true },                                                                                           // Sennen Kazoku
+    { "BLJJ", S_FLASH64, true }, { "BLJK", S_FLASH64, true },                                                               // Legendz 1
+    { "BLVJ", S_FLASH64, true },                                                                                            // Legendz 2
+    { "BR4J", S_FLASH64, true },                                                                                            // RockMan EXE 4.5
+    { "U3IJ", S_EEPROM, true }, { "U3IE", S_EEPROM, true }, { "U3IP", S_EEPROM, true },                                     // Boktai
+    { "KHPJ", S_EEPROM, false },                                                                                            // Koro Koro Puzzle
+    { "KYGJ", S_EEPROM, false }, { "KYGE", S_EEPROM, false }, { "KYGP", S_EEPROM, false },                                  // Yoshi's Univ. Gravitation
+    { "RZWJ", S_SRAM, false }, { "RZWE", S_SRAM, false },                                                                   // WarioWare Twisted
+    { "U32J", S_EEPROM, true }, { "U32E", S_EEPROM, true }, { "U32P", S_EEPROM, true },                                     // Boktai 2
+    { "U33J", S_EEPROM, true },                                                                                             // Shin Bokura no Taiyou
+    { "V49J", S_SRAM, false }, { "V49E", S_SRAM, false }, { "V49P", S_SRAM, false },                                        // Drill Dozer
+    { "2GBP", S_SRAM, false },                                                                                              // Goodboy Galaxy
+    { "2ATE", S_SRAM, false },                                                                                              // Apotris
+};
+
+struct Cart {
+    bool loaded, rtc;
+    SaveType save;
+    uint32_t rom_size, save_size;
+    char name[96];                                      // the file name without its folder
+    char save_path[300];                                // saves/<name>.sav, empty: no save file
+};
+Cart g_cart;
+uint32_t g_save_writes;                                 // SAVE_WRITES at the last poll
+uint8_t g_rtc[8];                                       // the clock at the last poll (the writer runs without the lock)
+uint64_t g_rtc_stamp;
+bool g_wb;                                              // the save file is registered with the write-back service
+bool g_hinted;
+char g_save_note[64] = "No cartridge";
+uint8_t g_buf[32768];
+
+uint32_t reg(uint32_t addr) { return addr - DRV_ident_ADDR; }
+uint8_t rd8(uint32_t addr, uint32_t i = 0) { return g_api->io->rd(reg(addr) + i); }
+void wr8(uint32_t addr, uint8_t v, uint32_t i = 0) { g_api->io->wr(reg(addr) + i, v); }
+uint32_t rd32(uint32_t addr)
+{
+    uint32_t v = 0;
+    for (int i = 3; i >= 0; i--) v = (v << 8) | rd8(addr, (uint32_t)i);
+    return v;
+}
+void wr32(uint32_t addr, uint32_t v)
+{
+    for (uint32_t i = 0; i < 4; i++) wr8(addr, (uint8_t)(v >> (8 * i)), i);
+}
+
+int fail(OpOut &o, const char *why, const char *what = nullptr)
+{
+    int p = 0;
+    str_add(o.msg, o.msglen, &p, why);
+    if (what) str_add(o.msg, o.msglen, &p, what);
+    return OPE_FAILED;
+}
+
+// ---------------------------------------------------------------- the wall clock (the C64U's local time) and the cartridge clock
+uint64_t now_unix()
+{
+    uint8_t t[6];
+    if (!g_api->sys->wall_time(t)) return 0;
+    return (uint64_t)(gba_clock::days_from_civil(2000 + t[0], t[1], t[2]) * 86400 + t[3] * 3600 + t[4] * 60 + t[5]);
+}
+
+void rtc_read(uint8_t r[8])
+{
+    for (uint8_t sel = 0; sel < 2; sel++) {
+        wr8(DRV_gba_rtc_cmd_ADDR, sel);
+        g_api->sys->delay_us(2);
+        for (uint32_t i = 0; i < 4; i++) r[4 * sel + i] = rd8(DRV_gba_rtc_ADDR, i);
+    }
+}
+void rtc_write(const uint8_t r[8])
+{
+    for (uint8_t sel = 0; sel < 2; sel++) {
+        for (uint32_t i = 0; i < 4; i++) wr8(DRV_gba_rtc_w_ADDR, r[4 * sel + i], i);
+        wr8(DRV_gba_rtc_cmd_ADDR, (uint8_t)(sel | 2));
+        g_api->sys->delay_us(2);
+    }
+    wr8(DRV_gba_rtc_cmd_ADDR, 0);
+}
+void put64(uint8_t *p, uint64_t v) { for (int i = 0; i < 8; i++) p[i] = (uint8_t)(v >> (8 * i)); }
+uint64_t get64(const uint8_t *p) { uint64_t v = 0; for (int i = 7; i >= 0; i--) v = v << 8 | p[i]; return v; }
+
+// ---------------------------------------------------------------- the save file through the write-back service
+// The writer: the save memory from the DDR2, then the clock as the last poll read it, stamped with that poll's wall clock.
+int writer(void *, SvcWbFile *, SvcWbFile *out, const SvcWbDirty *, char *msg, int msglen)
+{
+    for (uint32_t off = 0; off < g_cart.save_size; off += sizeof g_buf) {
+        const uint32_t n = g_cart.save_size - off < sizeof g_buf ? g_cart.save_size - off : (uint32_t)sizeof g_buf;
+        g_api->io->ddr_read(SAVE_OFF + off, g_buf, n);
+        if (!g_api->wb->file_write(out, off, g_buf, n)) {
+            int p = 0;
+            str_add(msg, msglen, &p, "The save file could not be written");
+            return 1;
+        }
+    }
+    if (g_cart.rtc) {
+        uint8_t t[RTC_BYTES];
+        for (int i = 0; i < 8; i++) t[i] = g_rtc[i];
+        put64(t + 8, g_rtc_stamp);
+        if (!g_api->wb->file_write(out, g_cart.save_size, t, RTC_BYTES)) {
+            int p = 0;
+            str_add(msg, msglen, &p, "The save file's clock could not be written");
+            return 1;
+        }
+    }
+    return 0;
+}
+
+// ---------------------------------------------------------------- the save type from the image's library strings
+bool starts(const uint8_t *p, const uint8_t *end, const char *s)
+{
+    for (; *s; s++, p++) if (p >= end || *p != (uint8_t)*s) return false;
+    return true;
+}
+// Game Bub's order: the EEPROM strings, then SRAM, then Flash; the first chunk with one decides. `n` bytes at a 4-byte aligned file offset,
+// plus up to 16 bytes of the next chunk behind them (the caller's carry), so a string across the chunk's end is seen.
+SaveType scan(const uint8_t *p, uint32_t n, const uint8_t *end)
+{
+    static const struct { const char *prefix; const char *s; SaveType t; } PAT[] = {
+        { "EEPR", "EEPROM_V", S_EEPROM }, { "SRAM", "SRAM_V", S_SRAM }, { "SRAM", "SRAM_F_V", S_SRAM },
+        { "FLAS", "FLASH_V", S_FLASH64 }, { "FLAS", "FLASH512_V", S_FLASH64 }, { "FLAS", "FLASH1M_V", S_FLASH128 },
+    };
+    static const char *const PRE[] = { "EEPR", "SRAM", "FLAS" };
+    for (const char *pre : PRE)
+        for (uint32_t i = 0; i + 4 <= n; i += 4) {
+            if (!starts(p + i, end, pre)) continue;
+            for (auto &pt : PAT) if (pt.prefix[0] == pre[0] && starts(p + i, end, pt.s)) return pt.t;
+        }
+    return S_NONE;
+}
+
+// ---------------------------------------------------------------- the BIOS (D2): the user's own file, required
+bool bios_load(OpOut &o)
+{
+    char dir[200], path[260];
+    if (!g_api->ctx || !g_api->ctx->core_folder("roms", dir, sizeof dir)) { fail(o, "No folder for the BIOS"); return false; }
+    int p = 0;
+    str_add(path, sizeof path, &p, dir);
+    str_add(path, sizeof path, &p, "/gba_bios.bin");
+    if (g_api->fs->load(path, g_buf, BIOS_BYTES) != (int)BIOS_BYTES) {
+        fail(o, "The Game Boy Advance needs its BIOS: put your 16 KiB file as ", path);
+        return false;
+    }
+    wr8(DRV_gba_bios_addr_ADDR, 0, 0);
+    wr8(DRV_gba_bios_addr_ADDR, 0, 1);
+    for (uint32_t i = 0; i < BIOS_BYTES; i++) wr8(DRV_gba_bios_data_ADDR, g_buf[i]);
+    return true;
+}
+
+// ---------------------------------------------------------------- gba.load
+int op_load(CoreCtx *, const OpArgs &a, OpOut &o)
+{
+    if (!g_api->io || !g_api->fs) return fail(o, "No register window or file service");
+    const char *path = a.s(0);
+    SvcFile *f = g_api->fs->open(path, false);
+    if (!f) return fail(o, "Cannot open ", path);
+    const uint64_t size = g_api->fs->fsize(f);
+    if (size < 0xC0 || size > ROM_MAX) { g_api->fs->close(f); return fail(o, "Not a Game Boy Advance cartridge file (size)"); }
+
+    // the old cartridge's save goes out before its memory is overwritten (setting Auto; Ask and Off drop it, as the base's own media)
+    if (g_wb) { g_api->wb->unregister_medium(); g_wb = false; }
+    wr8(DRV_gba_ctrl_ADDR, 0);                                  // held in reset
+    g_cart.loaded = false;
+    if (!bios_load(o)) { g_api->fs->close(f); return OPE_FAILED; }
+
+    Cart c = {};
+    c.rom_size = (uint32_t)size;
+    // the image, its save type from the library strings on the way
+    SaveType found = S_NONE;
+    char code[5] = {};
+    for (uint32_t off = 0; off < c.rom_size; off += sizeof g_buf) {
+        const uint32_t n = c.rom_size - off < sizeof g_buf ? c.rom_size - off : (uint32_t)sizeof g_buf;
+        if (!g_api->fs->read(f, off, g_buf, n)) { g_api->fs->close(f); return fail(o, "Cannot read ", path); }
+        if (off == 0) for (int i = 0; i < 4; i++) code[i] = (char)g_buf[0xAC + i];
+        g_api->io->ddr_write(ROM_OFF + off, g_buf, n);
+        if (found == S_NONE) {
+            uint8_t edge[32];                                   // the chunk's last 16 bytes and the next one's first 16
+            found = scan(g_buf, n, g_buf + n);
+            if (found == S_NONE && off + n < c.rom_size && n >= 16) {
+                const uint32_t k = c.rom_size - (off + n) < 16 ? c.rom_size - (off + n) : 16;
+                for (int i = 0; i < 16; i++) edge[i] = g_buf[n - 16 + i];
+                if (g_api->fs->read(f, off + n, edge + 16, k)) found = scan(edge, 16, edge + 16 + k);
+            }
+        }
+    }
+    g_api->fs->close(f);
+    c.save = found;
+    for (auto &e : GAME_DB)
+        if (e.code[0] == code[0] && e.code[1] == code[1] && e.code[2] == code[2] && e.code[3] == code[3]) { c.save = e.save; c.rtc = e.rtc; break; }
+    c.save_size = SAVE_SIZES[c.save];
+
+    // the name, and the save file beside the core: saves/<name>.sav
+    const char *base = path;
+    for (const char *s = path; *s; s++) if (*s == '/') base = s + 1;
+    int p = 0;
+    str_add(c.name, sizeof c.name, &p, base);
+    c.save_path[0] = 0;
+    char dir[200];
+    if ((c.save_size || c.rtc) && g_api->ctx && g_api->ctx->core_folder("saves", dir, sizeof dir)) {
+        int q = 0;
+        str_add(c.save_path, sizeof c.save_path, &q, dir);
+        str_add(c.save_path, sizeof c.save_path, &q, "/");
+        int stem = q;
+        str_add(c.save_path, sizeof c.save_path, &q, base);
+        for (int i = q - 1; i > stem; i--) if (c.save_path[i] == '.') { c.save_path[i] = 0; q = i; break; }
+        str_add(c.save_path, sizeof c.save_path, &q, ".sav");
+    }
+
+    // the save memory: the save file, else 0xFF (erased Flash); the clock from the save's tail, advanced by the time the C64U was off
+    for (uint32_t off = 0; off < c.save_size; off += sizeof g_buf) {
+        const uint32_t n = c.save_size - off < sizeof g_buf ? c.save_size - off : (uint32_t)sizeof g_buf;
+        for (uint32_t i = 0; i < n; i++) g_buf[i] = 0xFF;
+        g_api->io->ddr_write(SAVE_OFF + off, g_buf, n);
+    }
+    uint8_t rtc[8];
+    bool have_rtc = false;
+    uint64_t stamp = 0;
+    SvcFile *s = c.save_path[0] ? g_api->fs->open(c.save_path, false) : nullptr;
+    if (s) {
+        const uint64_t ss = g_api->fs->fsize(s);
+        for (uint32_t off = 0; off < c.save_size && off < ss; off += sizeof g_buf) {
+            uint32_t n = c.save_size - off < sizeof g_buf ? c.save_size - off : (uint32_t)sizeof g_buf;
+            if (ss - off < n) n = (uint32_t)(ss - off);
+            if (g_api->fs->read(s, off, g_buf, n)) g_api->io->ddr_write(SAVE_OFF + off, g_buf, n);
+        }
+        uint8_t t[RTC_BYTES];
+        if (c.rtc && ss >= c.save_size + RTC_BYTES && g_api->fs->read(s, c.save_size, t, RTC_BYTES)) {
+            for (int i = 0; i < 8; i++) rtc[i] = t[i];
+            stamp = get64(t + 8);
+            have_rtc = true;
+        }
+        g_api->fs->close(s);
+    }
+    const uint64_t now = now_unix();
+    int q = 0;
+    g_save_note[0] = 0;
+    str_add(g_save_note, sizeof g_save_note, &q, SAVE_NAMES[c.save]);
+    if (c.rtc) {
+        uint8_t saved[8];
+        for (int i = 0; i < 8; i++) saved[i] = rtc[i];
+        static const char *const FROM[] = { ", clock advanced by the time off", ", clock stood still while off", ", clock from the wall clock",
+                                            ", clock from 2000-01-01 (no wall clock)" };
+        str_add(g_save_note, sizeof g_save_note, &q, FROM[(int)gba_clock::rtc_at_load(have_rtc, saved, stamp, now, rtc)]);
+    }
+
+    // the machine's configuration, an empty cache, the clock, then run
+    wr32(DRV_gba_rom_last_ADDR, c.rom_size - 1);
+    const uint8_t cfg = (uint8_t)((c.rtc ? 6 : 0) | save_bits(c.save));          // b1 clock, b2 its GPIO port
+    wr8(DRV_gba_ctrl_ADDR, cfg);
+    wr8(DRV_gba_cache_ADDR, 1);
+    for (int i = 0; i < 1000 && (rd8(DRV_gba_cache_ADDR) & 1); i++) g_api->sys->delay_us(10);
+    if (rd8(DRV_gba_cache_ADDR) & 1) return fail(o, "The cartridge cache does not clear");
+    g_cart = c;
+    g_cart.loaded = true;
+    if (c.rtc) rtc_write(rtc);
+    for (int i = 0; i < 8; i++) g_rtc[i] = rtc[i];
+    g_rtc_stamp = now;
+    g_save_writes = rd32(DRV_gba_save_writes_ADDR);
+    wr8(DRV_gba_ctrl_ADDR, cfg | 1);
+
+    if (c.save_path[0] && g_api->wb) {
+        SvcWbMedium m = { (uint32_t)sizeof(SvcWbMedium), c.save_path, c.name, writer, nullptr, true, nullptr };
+        g_wb = g_api->wb->register_medium(&m) == SVCWB_OK;
+    }
+    if (g_api->ctx) g_api->ctx->mount_notify("Cartridge");
+    int r = 0;
+    str_add(o.msg, o.msglen, &r, "Game Boy Advance: ");
+    str_add(o.msg, o.msglen, &r, c.name);
+    str_add(o.msg, o.msglen, &r, " (");
+    str_add(o.msg, o.msglen, &r, g_save_note);
+    str_add(o.msg, o.msglen, &r, ")");
+    return OPE_OK;
+}
+
+// ---------------------------------------------------------------- gba.poll
+int op_poll(CoreCtx *, const OpArgs &, OpOut &)
+{
+    if (!g_api->io) return OPE_OK;
+    if (!g_cart.loaded) {
+        if (!g_hinted && g_api->ctx) g_hinted = g_api->ctx->notice("Choose a .gba file in Library (F3); the BIOS goes in roms/gba_bios.bin", true);
+        return OPE_OK;
+    }
+    const uint32_t w = rd32(DRV_gba_save_writes_ADDR);
+    const bool changed = w != g_save_writes;
+    if (changed) g_save_writes = w;
+    if (g_cart.rtc) {
+        rtc_read(g_rtc);
+        g_rtc_stamp = now_unix();
+    }
+    if (changed && g_wb) g_api->wb->mark(0, g_cart.save_size);
+    return OPE_OK;
+}
+
+// ---------------------------------------------------------------- states, hooks, the record
+const char *st_cartridge(CoreCtx *) { return g_cart.loaded ? g_cart.name : ""; }
+const char *st_save(CoreCtx *) { return g_save_note; }
+
+int hook_init(char *, int) { return 0; }
+int hook_done(char *, int) { return 0; }
+
+const ArgSpec load_args[] = { ARG_PATH("path") };
+const LibOpDecl ops[] = {
+    { "gba.load", load_args, 1, op_load },
+    { "gba.poll", nullptr, 0, op_poll },
+};
+const LibStateDecl states[] = { { "gba.cartridge", st_cartridge }, { "gba.save", st_save } };
+const CoreHooks hooks = { offsetof(CoreHooks, start), hook_init, hook_done, 0, 0, 0, 0 };
+const LibExportDecl exports[] = { { "corehooks", 1, &hooks, (uint32_t)offsetof(CoreHooks, start) } };
+
+}  // namespace
+
+extern "C" int gba_register(const LibApi *api, LibRecord *out)
+{
+    if (api->abi_major != U2A_ABI_MAJOR) return 1;
+    g_api = api;
+    out->ops = ops;
+    out->nops = (int)(sizeof ops / sizeof ops[0]);
+    out->states = states;
+    out->nstates = (int)(sizeof states / sizeof states[0]);
+    out->poll = { "gba.poll", 100, false };
+    out->export_list = exports;
+    out->nexport_list = 1;
+    return 0;
+}

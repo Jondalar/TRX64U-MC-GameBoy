@@ -1,17 +1,17 @@
-# The example core as its app sees it in ue2emu (the layout of MultiCore's cores/ddt_novic/app/ue2emu.toml): the ID word and the reset values of
-# the register block (blocks/ddt/ddt_regs.v with the parameters of cores/example/layer2_example.v), the hand-over page the round starts it with.
+# The Game Boy Advance core as its app sees it in ue2emu (the layout of MultiCore's cores/ddt_novic/app/ue2emu.toml): the ID word and the reset values of
+# the register block (blocks/ddt/ddt_regs.v with the parameters of cores/gba/layer2_gba.v), the hand-over page the round starts it with.
 name = "gba"
-id = "GBAD"                  # layer2_example.v ID 32'h504D5845, byte 0 first
+id = "GBAD"                  # layer2_gba.v ID 32'h44414247, byte 0 first
 board = "multicore"          # the ICAP loader answers 0x7A: the multicore profile, "Return to host menu"
 
 [regs]
-0x0A0 = 0x00                 # CTRL (ddt_regs.v, reset 0x00): the machine runs from power-up, pattern 0
-0x0C6 = 0xD0                 # FB_BASE 0x01D00000 (ddt_regs.v, its reset value)
+0x0A0 = 0x00                 # CTRL (ddt_regs.v, reset 0x00); the machine waits for gba_regs CTRL.run
+0x0C6 = 0xC0                 # FB_BASE 0x01C00000 (ddt_regs' reset value for this core)
 0x0C7 = 0x01
 0x0CA = 0x10                 # FB_STRIDE 0x00100000
 
 [handover]
-core = "Game Boy Advance"                     # the manifest's name (core.toml name)
+core = "Game Boy Advance"             # the manifest's name (core.toml name)
 id = "gba"                       # core.toml id
 path = "/Usb0/cores/gba.cor"
 video = "1080p"

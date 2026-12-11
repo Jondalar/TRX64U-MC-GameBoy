@@ -9,6 +9,7 @@ object Generate extends App {
   val rate = args(1).toInt
   val gen = top match {
     case "gameboy" => () => new TrxGameboy(rate)
+    case "gba" => () => new TrxGba(rate)
     case other => sys.error(s"Generate: no top $other")
   }
   ChiselStage.emitSystemVerilogFile(

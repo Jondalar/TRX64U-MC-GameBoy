@@ -1,16 +1,16 @@
-# The example core (T279.1 P-6, D10): a test picture on HDMI and the A/V port, its own app, network and USB/SD through the base, no drive.
+# The Game Boy Advance core (docs/specs/gba.md): Game Bub's machine, cartridge ROM / EWRAM / save in the DDR2, the user's own BIOS.
 # One flat table, read by tools/trx64cfg.py core(): the build (tools/build_core.sh), the key (ci/keys.py), the pack (tools/pack_core.sh).
 id           = "gba"
 name         = "Game Boy Advance"                 # the .cor manifest's name; app/desc.toml [core] name is the same text
 short        = "GBAD"
 version      = "0.1.0"
-experimental = true                      # until the board test of T279.1 S6
+experimental = true                      # until the board test (spec G11)
 # the blocks the gateware reads (each blocks/<name>/, staged by tools/build_core.sh): a change in another block does not move this core's key
 blocks       = ["host", "common", "gideon", "icepi", "tools", "ddt"]
 # the host's build switches (MultiCore's mono_env): TRX_FEATURES = the host blocks besides the core (uci, jtag, streams), TRX_DEFS = Verilog
 # defines for the whole design. The network stays in (no NO_NET).
 features     = "jtag"
 defs         = ""
-# the core's RTL besides layer2_example.v, read in this order by build.tcl
-rtl          = ["rtl/example_video.v"]
+# the core's RTL besides layer2_gba.v, read in this order by build.tcl
+rtl          = ["rtl/gamebub_gba.sv", "rtl/gba_clk.v", "rtl/gba_regs.v", "rtl/gba_pad.v", "rtl/gba_bios.v", "rtl/gba_mem.v", "rtl/gba_video.v"]
 icon         = "logo/icon.rgb565"

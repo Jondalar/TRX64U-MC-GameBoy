@@ -1,6 +1,9 @@
 # Spec: Game Boy Advance core (`cores/gba/`)
 
-**Status:** decided with Alex 2026-12-10, nothing of the machine built. `cores/gba/` is still the example core's copy.
+**Status:** built, not yet routed (2026-12-11): `chisel/src/trx/TrxGba.scala` around Game Bub's machine, `rtl/gamebub_gba.sv` generated,
+`layer2_gba.v` with `rtl/gba_*.v`, the app `app/lib/gba.cc` (clock arithmetic in `app/lib/gba_clock.h`), the bench `sim/run.sh`. Open:
+G1 (Vivado's numbers; yosys says it does not fit as it is, see section 1), G3, G6 beyond jsmolka's `bios` program, G7, G9's save reload,
+G4 (cache against an ideal memory), the board (G11).
 **Replaces:** TRX64U MultiCore T183 (`docs/specs/T183-gba-core.md` there, PROPOSED). T183's verdict stands as the risk of this core: the
 machine is expected at or over what fits beside the host (T183: MiSTer GBA estimated 18,500-20,000 LUT, kewalker/gba-core about 20,800
 yosys LUT, against about 17,000 LUT that core and glue have ever had in a routed flat build). Only Vivado decides it: step G1 below.
@@ -12,9 +15,62 @@ Source: [Game Bub](https://github.com/elipsitz/gamebub), read at `db5a26e9`, `fp
 cartridge emulation with SRAM/Flash/EEPROM backup, GPIO RTC, link). Licence CERN-OHL-S-2.0 as for `gameboy`. Game Bub runs it on an
 XC7A100T; its size on the XC7A50T is the open question.
 
-Read so far: `Bios.scala` reads the BIOS from external storage and models the BIOS read lock; `src/main/resources/agb_bootstub.s` is a
-stub "patched into official BIOS at 0x68" to skip the boot animation, so Game Bub expects the original BIOS. Not read yet: clocks, memory
-interfaces and their latency tolerance (`mem/EwramController.scala`, `cart/CartridgePrefetch.scala`), the size of the generated Verilog.
+Read: `Bios.scala` reads the BIOS from outside storage one clock after the request and models the BIOS read lock; there is no built-in
+BIOS (`agb_bootstub.s` is not used by the Scala). The machine stops as a whole while a memory is late: `EmulatedCartridge.stall`
+(ROM, save) or `GBA.ewramStall` (EWRAM), as `HandheldGba.scala` wires them. `romSize` is the image's size minus 1, as Game Bub's firmware
+writes it; bit 24 tells the EEPROM's address decode of a 32 MiB image. The cartridge clock (`cart/emu/Rtc.scala`, S-3511A) keeps date and
+time as BCD registers that the outside reads and writes (select 0 date, 1 status and time). Not in Game Bub: savestates.
+
+**Built (2026-12-11):**
+
+- `TrxGba.scala`: Game Bub's `GBA` and `EmulatedCartridge` as its `SimGba.scala` / `HandheldGba.scala` wire them; no link, no sensors
+  (accelerometer at rest, gyroscope 0, D3); the APU through Game Bub's audio filter chain to 16 bit at 48 kHz as in `gameboy`.
+- Clock: own MMCM (`rtl/gba_clk.v`), 100 MHz x 31.625 / 4 / 47.125 = 16,777,188 Hz (-1.6 ppm).
+- DDR2 (MultiCore, 2026-12-11: a large SDK core may use 0x01000000-0x03FFFFFF while it runs; `__ram_disk` is the `tempdisk` library's on
+  the Monolith board only, `__cart_rom` the C64 cartridge's): EWRAM 0x01000000-0x0103FFFF, save memory 0x01040000-0x0105FFFF, frame buffers
+  0x01C00000-0x01FFFFFF (the base reads frame buffers only below 0x02000000; `ddt_regs` override with the reset value as parameter, audit
+  A26), the image 0x02000000-0x03FFFFFF (32 MiB).
+- `rtl/gba_mem.v`: the three memory ports on `c_*`. ROM: a 16 KiB direct-mapped cache of 16-byte lines with a two-line prefetch on
+  entering a new line; a halfword past the image reads as its address's low 16 bits. EWRAM: a 16 KiB write-through cache (writes go
+  through an asynchronous FIFO; a read miss waits until it is empty). Save memory: every access to the DDR2.
+- BIOS: 16 KiB block RAM (`rtl/gba_bios.v`), written by the app from `roms/gba_bios.bin` (D2).
+- Registers: block `gba` in `app/gateware.toml` (0x101A0100-0x101A013F, `rtl/gba_regs.v`).
+- App (`app/lib/gba.cc`): refuses to start without the BIOS and says where it goes; save type first from Game Bub's game table (game code
+  at 0xAC: Pokémon Ruby/Sapphire/Emerald and the other clock cartridges, the sensor games' save types), else from the library strings
+  (EEPROM_V, SRAM_V, SRAM_F_V, FLASH_V, FLASH512_V, FLASH1M_V) as Game Bub's firmware scans; the save file is Game Bub's (memory, then 16
+  bytes of clock and the time of writing); the clock goes on by the time off (wall clock), else from the wall clock.
+
+**Size (G1, yosys estimate, 2026-12-11):** the machine alone, `synth_xilinx -flatten`: 23,196 LUT, 14,719 FF, 32 RAMB36 + 2 RAMB18, 34
+DSP. Beside the host and glue (13,097 LUT measured with the example core) that is about 37,000-38,000 of 32,600 LUT. Per module (not
+flattened) the largest are three memories yosys builds partly from logic (`mem_sram_32768x16` 5,126 LUT, `mem_sram_8192x32` 2,923,
+`mem_sram_8192x16` 1,256), the sprite line buffer (`ObjectBuffer` 3,462), the CPU (2,294), the background renderer (1,949) and the DMA
+(1,271). The memories are written as plain block-RAM patterns (registered read address), which Vivado maps to block RAM; only Vivado's
+numbers decide G1.
+
+Bench (`sim/run.sh`, the user's BIOS by `GBA_BIOS`, D7): jsmolka/gba-tests (MIT) on the board's path (`gba_mem` against a DDR2 model,
+`gba_video`, `ddt_pixw`), the result line read from the frame buffer (`check_text.py`); `tests.expect` holds what each program gives.
+These programs stand in for "our ARM and Thumb test programs" of G5 (they test the same: conditions, branches, flags, shifts, data
+processing, PSR transfer, multiplies, single/halfword/block transfers, SWP) and, for G9, the save memory (none, SRAM, Flash 64 / 128 KiB).
+
+Bench results (2026-12-11, the user's BIOS): `arm`, `thumb`, `memory`, `bios`, `save/none`, `save/sram`, `save/flash64`,
+`save/flash128` (400 frames each) all draw "All tests passed". The machine was held 0.00 % of its clocks (ROM: 14-19 line misses after
+the boot), except with Flash: 1.20 %, because every save access goes to the DDR2 (the Flash tests erase and write 64 / 128 KiB).
+The bench's own programs (`sim/arm.py`, a small ARM assembler; each program borrows its cartridge header from a jsmolka program at bench
+time, so no header bytes are in the repository) start after the BIOS's intro (about 268 frames):
+- G9 buttons (`run.sh pad`, `pad/make_pad.py`: KEYINPUT as a pixel): every source of `gba_pad` (app bits, both joysticks, Space, A, S,
+  F3, F1) reaches exactly its KEYINPUT bit, 26 cases; the control with two swapped expectations fails.
+- G8 sound (`run.sh sound`, `sound/make_sound.py`, `sound/check_sound.py`; 47,995 Hz at the filter's output): square 1 439.9 Hz, square 2
+  879.3 Hz, wave 517.9 Hz, noise 258.0 Hz, direct sound A from DMA 1 and timer 0 511.8 Hz (expected 439.8 / 879.7 / 520.1 / 258.0 /
+  512.0, within 2 %), each on both sides; everything off is silent (rms 0.3 against 4,170 for the quietest tone).
+- G10 clock, the gateware's half (`run.sh rtc`, `rtc/make_rtc.py`: the S-3511A's serial protocol through the GPIO port, as games use it;
+  `rtc/check_rtc.py`): written 2024-02-28 23:59:56 and 2099-12-31 23:59:56, after 6.02 s the core's port and the program both read
+  2024-02-29 00:00:02 (leap day, weekday 3 to 4) and 2000-01-01 00:00:02 (two-digit year 99 to 00, weekday 4 to 5); a frozen clock
+  expected fails. The hour's PM bit is not checked: Game Bub does not keep it (its own TODO).
+- G10 clock, the app's half (`rtc/clock_test.cpp`, `rtc/check_clock.py`): `gba_clock.h` against Python's datetime, 687 cases (dates
+  2000-2099 with leap days, month and year ends, weekday offsets, the round trip, the clock at load: saved plus the time off, saved
+  when there is no wall clock, the wall clock when nothing is saved); the control that expects a saved clock unchanged fails.
+Not yet on the bench: G6's computed BIOS values beyond jsmolka's `bios` program, G7 (picture modes against references from the board),
+G9's save reload (a written save read back after a restart).
 
 ## 2. Decisions (Alex, 2026-12-10)
 

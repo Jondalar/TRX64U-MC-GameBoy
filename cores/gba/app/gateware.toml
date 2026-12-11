@@ -1,7 +1,8 @@
-# TOML A of the example core (T239.3 D55 of MultiCore): the gateware's registers as capabilities. The register block is blocks/ddt/ddt_regs.v with the
-# parameters of cores/example/layer2_example.v (ID "EXMP", 200 lines of 352 pixels); the host decodes 0x101A0000-0x101AFFFF to the core's window cw_*, so a
-# register's offset is its address minus 0x101A0000. Taken from MultiCore's cores/ddt_novic/app/gateware.toml (the same register block) with the field
-# machine.ctrl.pattern (b3:2: the test picture, cores/example/rtl/example_video.v) added.
+# TOML A of the Game Boy Advance core (T239.3 D55 of MultiCore): the gateware's registers as capabilities. Two register blocks share the window:
+# blocks/ddt/ddt_regs.v (this core's override cores/gba/override/ddt/ddt_regs.v) with the parameters of cores/gba/layer2_gba.v (ID "GBAD", 160 lines,
+# rows of 352 pixels, frame buffers from 0x01C00000) and the core's own rtl/gba_regs.v (block "gba", 0x100-0x13F).
+# The host decodes 0x101A0000-0x101AFFFF to the core's window cw_*, so a register's offset is its address minus 0x101A0000. The ddt blocks are taken from
+# MultiCore's cores/ddt_novic/app/gateware.toml.
 # Not described: page 6 (0x101A6000-0x101A6FFF), which ddt_regs forwards to the host's pixel layer; the host's TOML A owns that layer.
 # desc.toml names a register of this file as "block.property" (the SDK's tools/descrec.py), so each number stands once.
 [io]
@@ -12,7 +13,7 @@ u2p_io_base = 0x10100000
 id = "GBAD"
 block = "ident"
 
-# 000-00B: the ID "EXMP" (byte 0 first, the parameter ID of ddt_regs), the caps bytes, the layer-2 contract the core was written for, and the build word (the host's USR_ACCESS)
+# 000-00B: the ID "GBAD" (byte 0 first, the parameter ID of ddt_regs), the caps bytes, the layer-2 contract the core was written for, and the build word (the host's USR_ACCESS)
 [[block]]
 name = "ident"
 module = "ddt_regs"
@@ -89,7 +90,7 @@ size = 0x8
   width = 32
   dir = "r"
 
-# 035-038: the picture's geometry, the parameters GEOM_LINES and PIX_W of ddt_regs (the example: 200 lines of 352 pixels). GEOM_LINES is a 16 bit value at 035-036
+# 035-038: the picture's geometry, the parameters GEOM_LINES and PIX_W of ddt_regs (160 lines in rows of 352 pixels). GEOM_LINES is a 16 bit value at 035-036
 [[block]]
 name = "geom"
 module = "ddt_regs"
@@ -127,10 +128,6 @@ size = 0xC
     name = "halt"
     shift = 1
     bits = 1
-    [[block.property.field]]
-    name = "pattern"
-    shift = 2
-    bits = 2
   [[block.property]]
   name = "status"
   offset = 0x4
@@ -150,7 +147,8 @@ size = 0xC
   width = 32
   dir = "r"
 
-# 0C0-0CB: the picture's frame buffers. fb_base and fb_stride have the reset values of fbb_r and fbs_r in ddt_regs.v: the host's REU block, four buffers one megabyte apart
+# 0C0-0CB: the picture's frame buffers. fb_base and fb_stride have the reset values of fbb_r and fbs_r in ddt_regs.v (the parameters FB_BASE and FB_STRIDE of layer2_gba.v):
+# four buffers one megabyte apart from 0x01C00000, below the cartridge image at 0x02000000 (the base reads frame buffers only below 0x02000000)
 [[block]]
 name = "video"
 module = "ddt_regs"
@@ -179,7 +177,7 @@ size = 0xC
   dir = "rw"
     [[block.property.state]]
     name = "reset"
-    value = 0x01D00000
+    value = 0x01C00000
   [[block.property]]
   name = "fb_stride"
   offset = 0x8
@@ -188,3 +186,105 @@ size = 0xC
     [[block.property.state]]
     name = "reset"
     value = 0x00100000
+
+# 100-13F: the Game Boy Advance machine (rtl/gba_regs.v; the layout is in its header)
+[[block]]
+name = "gba"
+module = "gba_regs"
+owner = "core"
+address = 0x101A0100
+size = 0x40
+  [[block.property]]
+  name = "ctrl"
+  offset = 0x00
+  width = 8
+  dir = "rw"
+    [[block.property.field]]
+    name = "run"
+    shift = 0
+    bits = 1
+    [[block.property.field]]
+    name = "has_rtc"
+    shift = 1
+    bits = 1
+    [[block.property.field]]
+    name = "has_gpio"
+    shift = 2
+    bits = 1
+    [[block.property.field]]
+    name = "save_auto"
+    shift = 3
+    bits = 1
+    [[block.property.field]]
+    name = "save_size"
+    shift = 4
+    bits = 1
+    [[block.property.field]]
+    name = "save_type"
+    shift = 5
+    bits = 2
+  [[block.property]]
+  name = "pad"
+  offset = 0x02
+  width = 16
+  dir = "rw"
+  [[block.property]]
+  name = "rom_last"
+  offset = 0x04
+  width = 32
+  dir = "rw"
+  [[block.property]]
+  name = "cache"
+  offset = 0x08
+  width = 8
+  dir = "rw"
+  [[block.property]]
+  name = "rom_misses"
+  offset = 0x0C
+  width = 32
+  dir = "r"
+  [[block.property]]
+  name = "ew_misses"
+  offset = 0x10
+  width = 32
+  dir = "r"
+  [[block.property]]
+  name = "stalls"
+  offset = 0x14
+  width = 32
+  dir = "r"
+  [[block.property]]
+  name = "save_writes"
+  offset = 0x18
+  width = 32
+  dir = "r"
+  [[block.property]]
+  name = "bios_addr"
+  offset = 0x1C
+  width = 16
+  dir = "rw"
+  [[block.property]]
+  name = "bios_data"
+  offset = 0x1E
+  width = 8
+  dir = "w"
+  [[block.property]]
+  name = "rtc"
+  offset = 0x20
+  width = 32
+  dir = "r"
+  [[block.property]]
+  name = "rtc_w"
+  offset = 0x24
+  width = 32
+  dir = "rw"
+  [[block.property]]
+  name = "rtc_cmd"
+  offset = 0x28
+  width = 8
+  dir = "rw"
+  [[block.property]]
+  name = "frames"
+  offset = 0x2C
+  width = 32
+  dir = "r"

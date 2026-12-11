@@ -9,7 +9,7 @@ object gb extends ScalaModule {
   override def moduleDir = super.moduleDir / os.up
   def scalaVersion = "2.13.16"
   def chiselVersion = "7.16.0"
-  override def sources = Task.Sources("gamebub/gameboy", "gamebub/lib", "src")
+  override def sources = Task.Sources("gamebub/gameboy", "gamebub/gba", "gamebub/lib", "src")
   override def resources = Task.Sources("gamebub/resources")
   override def scalacOptions = Seq("-language:reflectiveCalls", "-deprecation", "-feature", "-Xcheckinit", "-Ymacro-annotations")
   override def mvnDeps = Seq(

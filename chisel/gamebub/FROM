@@ -1,14 +1,18 @@
 # FROM: where the files of this folder come from. Copied by hand from the upstream repository; nothing here is edited.
-# Our changes live in ../src/trx/ (TrxGameboy, TrxCartridge, TrxMbc1).
+# Our changes live in ../src/trx/ (TrxGameboy, TrxCartridge, TrxMbc1, TrxGba).
 repository = "elipsitz/gamebub"
 commit = "db5a26e99411b0f6e3d213a9df454296cf7e1142"
 source = "fpga/src/main/scala"
-what = "Game Bub (Eli Lipsitz): the Game Boy machine (gameboy/), its audio filter chain (lib/audio/), the CPU microcode table, the licence"
+what = "Game Bub (Eli Lipsitz): the Game Boy machine (gameboy/), the Game Boy Advance machine (gba/) with the two memory interfaces and the logger it uses (two files of lib/mem/, lib/log/), the audio filter chain (lib/audio/), the Game Boy CPU microcode table, the licence"
 licence = "CERN-OHL-S-2.0 (the repository's fpga/ licence)"
 edits = []
 files = [
   "gameboy (from fpga/src/main/scala/gameboy)",
+  "gba (from fpga/src/main/scala/gba)",
   "lib/audio (from fpga/src/main/scala/lib/audio)",
+  "lib/mem/MemoryInterface.scala (from fpga/src/main/scala/lib/mem/MemoryInterface.scala)",
+  "lib/mem/PipelineMemoryInterface.scala (from fpga/src/main/scala/lib/mem/PipelineMemoryInterface.scala)",
+  "lib/log (from fpga/src/main/scala/lib/log)",
   "resources/microcode.csv (from fpga/src/main/resources/microcode.csv)",
   "LICENSE-CERN-OHL-S (from LICENSE-CERN-OHL-S)",
 ]

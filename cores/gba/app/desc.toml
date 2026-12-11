@@ -1,5 +1,5 @@
-# The description of the example core (record 6 of its .cor, compiled by the SDK's tools/descrec.py): its identity, the library that is its
-# code, the picture, Freeze, the menu. The registers are named as "block.property" of gateware.toml. `bin/menusim --desc app/desc.toml` of the
+# The description of the Game Boy Advance core (record 6 of its .cor, compiled by the SDK's tools/descrec.py): its identity, the library that is
+# its code, the picture, Freeze, the menu. The registers are named as "block.property" of gateware.toml. `bin/menusim --desc app/desc.toml` of the
 # SDK shows the menu on the Mac.
 toml_a = "gateware.toml"
 
@@ -12,16 +12,19 @@ folder = "gba"
 store = "Game Boy Advance Settings"
 min_contract = 1
 reset_ms = 20
-hooks = "example"             # the code of the core is the library example (lib/example.cc): it exports the core hooks
-caps = []                     # no drive, no cartridge, no medium of the core's own: the machine runs from power-up
+hooks = "gba"                 # lib/gba.cc exports the core hooks
+caps = ["pad"]                # the USB gamepads
+service_op = "pad.poll"       # the pad service writes gba.pad on every report
+service_period_ms = 16
 
-# 352 x 200 shown 3 x 3 (1056 x 600), centred on 1920 x 1080; the buffers are the reset values of FB_BASE / FB_STRIDE (blocks/ddt/ddt_regs.v)
+# 240 x 160 shown 3 x 3 (720 x 480), centred on 1920 x 1080 (the base's Scale row makes it larger); rows of 352 pixels (blocks/ddt/ddt_pixw.v),
+# four buffers at the reset values of FB_BASE / FB_STRIDE (layer2_gba.v: from 0x01C00000, below the cartridge image)
 [video]
-w = 352
-h = 200
+w = 240
+h = 160
 scale = 3
-x0 = 432
-y0 = 240
+x0 = 600
+y0 = 300
 fb_base = "video.fb_base.reset"
 fb_stride = "video.fb_stride.reset"
 nbuf = 4
@@ -35,20 +38,49 @@ reg_status = "machine.status"
 mask = 0x02
 timeout_ms = 200
 
-# ---- the one page of the core: the test picture (CTRL b3:2, cores/example/rtl/example_video.v); it changes at once
+# ---- settings
 [[core_setting]]
-key = "Test picture"
-group = "video"
-values = ["Colour bars", "Grid", "Gradient", "Checkerboard"]
-when = "live"
-reg_bind = { reg = "machine.ctrl", shift = 2, mask = 3 }
+key = "Save Changed Cartridge"
+values = ["Off", "Ask", "Auto"]
+default = 2
+apply = "writeback.mode"
+
+[[core_setting]]
+key = "Pad map"
+group = "input"
+values = ["Default", "Custom"]
+apply = "pad.set_map"
 
 # ---- tasks
-[[task]]
-label = "Save picture to file"
-op = "example.save"
-
 [[task]]
 label = "Reset"
 op = "machine.cold_reset"
 closes_menu = true
+
+[[task]]
+group = "input"
+label = "Map buttons, pad 1"
+op = "menu.pad_map_1"
+
+# ---- the cartridge
+[[media]]
+name = "Cartridge"
+state = "gba.cartridge"
+exts = ".gba"
+mount = "Play"
+
+[[filetype]]
+ext = ".gba"
+  [[filetype.action]]
+  label = "Play"
+  op = "gba.load"
+  bind = [ { arg = "path", file = true } ]
+  closes_menu = true
+
+# ---- the USB pads: bit n of gba.pad is buttons[n]; the default map puts A right and B below, L and R on the shoulders
+[pad]
+output = "registers"
+per_pad = true               # one controller: the second register is never picked
+regs = [0x102, 0]            # gba.pad (the pad section takes numbers, not names)
+buttons = ["A", "B", "Select", "Start", "Up", "Down", "Left", "Right", "L", "R"]
+default = ["face_right", "face_bottom", "select", "start", "up", "down", "left", "right", "l", "r"]
