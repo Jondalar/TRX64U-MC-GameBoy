@@ -13,5 +13,5 @@ features     = "jtag"
 defs         = ""
 # the core's RTL besides layer2_gameboy.v, read in this order by build.tcl (gamebub_gb.sv and gb_bootrom.v are generated: chisel/generate.sh,
 # boot/make_bootrom.py)
-rtl          = ["rtl/ddt_regs.v", "rtl/ddt_clk_load.v", "rtl/gamebub_gb.sv", "rtl/gb_bootrom.v", "rtl/gb_clk.v", "rtl/gb_regs.v", "rtl/gb_pad.v", "rtl/gb_video.v", "rtl/gb_fbw.v", "rtl/gb_cartmem.v"]
+rtl          = ["rtl/ddt_regs.v", "rtl/ddt_clk_load.v", "rtl/trx_jrd.v", "rtl/gamebub_gb.sv", "rtl/gb_bootrom.v", "rtl/gb_clk.v", "rtl/gb_regs.v", "rtl/gb_pad.v", "rtl/gb_video.v", "rtl/gb_fbw.v", "rtl/gb_cartmem.v"]
 icon         = "logo/icon.rgb565"

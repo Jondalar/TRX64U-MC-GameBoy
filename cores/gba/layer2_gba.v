@@ -291,13 +291,19 @@ module layer2_gba (
     wire [15:0] fb_over;
     wire [7:0]  ddt_rdata, g_rdata;
     reg  [31:0] frames = 32'd0;
+    // the register blocks' read port, shared with rtl/trx_jrd.v (the JTAG read, in clocks the app leaves free; its ack hidden)
+    wire        j_re, j_ack, ddt_ack;
+    wire [16:0] j_addr;
+    wire        reg_re = cw_re | j_re;
+    wire [16:0] reg_addr = j_re ? j_addr : cw_addr;
     ddt_regs #(.ID(32'h44414247), .GEOM_LINES(16'd160), .PIX_W(16'd240), .FB_BASE(32'h01C00000), .FB_STRIDE(32'h00100000)) regs (  // "GBAD"
-        .clk(cpu_clk), .we(cw_we), .re(cw_re), .addr(cw_addr), .wdata(cw_wdata), .rdata(ddt_rdata), .ack(cw_ack), .irq(cw_irq),
+        .clk(cpu_clk), .we(cw_we), .re(reg_re), .addr(reg_addr), .wdata(cw_wdata), .rdata(ddt_rdata), .ack(ddt_ack), .irq(cw_irq),
         .build(usr_access), .ddr_cal(ddr_cal), .px_we(px_we), .px_re(px_re), .px_rdata(px_rdata),
         .ev_vsync(px_ev_vsync), .ev_flip(px_ev_flip), .ctrl(ctrl), .status(status), .info(frames),
         .fb_latest(fb_latest), .fb_seq(fb_seq), .fb_over(fb_over), .fb_base(fb_base), .fb_stride(fb_stride)
     );
     assign cw_rdata = ddt_rdata | g_rdata;
+    assign cw_ack = ddt_ack & ~j_ack;
     wire        g_has_rtc, g_has_gpio, g_bk_auto, g_bk_size, g_flush_tgl, g_bios_we, g_rtc_sel, g_rtc_we_tgl;
     wire [1:0]  g_bk_type;
     wire [9:0]  g_pad;
@@ -309,7 +315,7 @@ module layer2_gba (
     wire [31:0] rom_misses, ew_misses;
     reg  [31:0] save_writes = 32'd0, stalls = 32'd0;
     gba_regs gregs (
-        .clk(cpu_clk), .we(cw_we), .re(cw_re), .addr(cw_addr), .wdata(cw_wdata), .rdata(g_rdata),
+        .clk(cpu_clk), .we(cw_we), .re(reg_re), .addr(reg_addr), .wdata(cw_wdata), .rdata(g_rdata),
         .run(g_run), .has_rtc(g_has_rtc), .has_gpio(g_has_gpio), .bk_auto(g_bk_auto), .bk_size(g_bk_size), .bk_type(g_bk_type),
         .pad(g_pad), .rom_last(g_rom_last), .flush_tgl(g_flush_tgl), .cache_busy(cache_busy),
         .rom_misses(rom_misses), .ew_misses(ew_misses), .stalls(stalls), .save_writes(save_writes), .frames(frames),
@@ -538,8 +544,12 @@ module layer2_gba (
     assign c2n_sense_o = 1'b0;
     assign c2n_write_en = 1'b0;
     assign c2n_write_o = 1'b0;
-    assign trx_j_rdata = 32'd0;
-    assign trx_j_rvalid = 1'b1;         // the JTAG read of the TRX window completes at once (the decoupler's value)
+    // the window over JTAG (tools/trxdbg.sh trx <off>), read only; out with the host's debug master (features without "jtag")
+    trx_jrd jrd (
+        .sys_clk(sys_clk), .dbg_addr(dbg_addr), .dbg_re(dbg_re), .dbg_we(dbg_we), .dbg_wdata(dbg_wdata), .dbg_trx_sel(dbg_trx_sel),
+        .j_rdata(trx_j_rdata), .j_rvalid(trx_j_rvalid),
+        .cpu_clk(cpu_clk), .cw_re(cw_re), .cw_we(cw_we), .j_re(j_re), .j_addr(j_addr), .rdata(cw_rdata), .j_ack(j_ack)
+    );
     assign tx_view = 16'd0;
     assign win_cram_addr = 10'd0;
     assign win_cram_use = 1'b0;

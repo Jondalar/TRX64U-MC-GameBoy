@@ -14,5 +14,5 @@ blocks       = ["host", "common", "gideon", "icepi", "tools"]
 features     = "jtag"
 defs         = "NO_C64VIDEO"
 # the core's RTL besides layer2_gba.v, read in this order by build.tcl
-rtl          = ["rtl/ddt_regs.v", "rtl/ddt_clk_load.v", "rtl/gamebub_gba.sv", "rtl/gba_clk.v", "rtl/gba_regs.v", "rtl/gba_pad.v", "rtl/gba_bios.v", "rtl/gba_mem.v", "rtl/gba_video.v", "rtl/gba_fbw.v"]
+rtl          = ["rtl/ddt_regs.v", "rtl/ddt_clk_load.v", "rtl/trx_jrd.v", "rtl/gamebub_gba.sv", "rtl/gba_clk.v", "rtl/gba_regs.v", "rtl/gba_pad.v", "rtl/gba_bios.v", "rtl/gba_mem.v", "rtl/gba_video.v", "rtl/gba_fbw.v"]
 icon         = "logo/icon.rgb565"

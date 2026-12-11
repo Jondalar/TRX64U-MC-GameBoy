@@ -72,6 +72,7 @@ Bench results (`sim/run.sh`, SameBoy boot ROMs):
   CoreExample v0.1.2 `blocks/ddt/ddt_pixw.v`) fails the layout check. The benches above build their own top around the machine and never ran `layer2_gameboy.v`, and
   they read the frame buffer with the writer's 704-byte rows, not the host's: so the first board start was black (the halt line), the
   second noise (the rows). The machine benches now read rows of 320 bytes, as the host.
+  The window bus as the host has it: one register stage on the request and one on the ack and data (`top.v:533-549, 1609-1617`). With it the bench found a race in the cache clear: the app's first read after the CACHE write came before the cache's busy had crossed back and read 0; `rtl/gb_regs.v` now holds busy from the write until the cache's own busy has arrived (control `flush`). JTAG (`rtl/trx_jrd.v`, Alex 2026-12-11, audit A31): the window reads over the host's debug master as trxdbg `trx <off>` does (page to 0x101400, word from 0x101000), read only, in clocks the app leaves free; the bench reads ident and `video.fb_base` that way, alone and beside the app's reads. Controls: rvalid in the clock of the read (`jtag_valid`), the JTAG reads' acks left to the app (`jtag_ack`). Out with `features` without "jtag" (`NO_JTAG_DBG`).
 - Game Bub's MBC1 used BANK2 as the RAM bank in mode 0 as well (Mooneye `mbc1/ram_256kb`, `bits_mode`); fixed in `chisel/src/trx/TrxMbc1.scala`.
 
 ## 2. Decisions (Alex, 2026-12-10)

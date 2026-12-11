@@ -75,6 +75,10 @@ control() {   # control <name> <file of the core: layer2_<id>.v or rtl/...> <sed
 }
 control halt "layer2_$id.v" 's/^( *wire +halt = c64_halt_req \| mc_halt_s\[1\] \| machine_ctl\[1\] \| ctrl\[1\]);/\1 | app_pause;/' \
   "app_pause in the halt line"
-case "$id" in gameboy) fbw=rtl/gb_fbw.v ;; gba) fbw=rtl/gba_fbw.v ;; esac
+case "$id" in gameboy) fbw=rtl/gb_fbw.v; regs=rtl/gb_regs.v ;; gba) fbw=rtl/gba_fbw.v; regs=rtl/gba_regs.v ;; esac
 control stride "$fbw" 's/^( *wire \[26:0\] row_off = u_row \* )COLS;/\1352;/' "the writer's rows 352 pixels apart (the template's old writer)"
+control jtag_valid rtl/trx_jrd.v "s/^( *assign j_rvalid = )!rd \&\& !busy;/\1!busy;/" \
+  "JTAG's rvalid high in the clock of the read (the master takes the last word)"
+control jtag_ack rtl/trx_jrd.v "s/^( *assign j_ack = )got;/\11'b0;/" "the JTAG reads' acks left to the app"
+control flush "$regs" "s/busy_s\[1\] \| fl_pend\}/busy_s[1]}/" "the cache's busy read only through its clock crossing"
 exit $fails

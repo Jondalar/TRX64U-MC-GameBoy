@@ -72,6 +72,9 @@ module gb_regs (
 
     // other clocks to this one
     (* ASYNC_REG = "TRUE" *) reg [1:0] busy_s = 2'b11;
+    // busy from the CACHE write on: the cache's own busy arrives a few clocks later through two clock crossings, and an app that
+    // reads in between must not see 0 (the l2 bench with the host's register stages read 0, then 1)
+    reg        fl_pend = 1'b0;
     reg [31:0] m_a = 0, m_b = 0, m_q = 0, w_a = 0, w_b = 0, w_q = 0, s_a = 0, s_b = 0, s_q = 0;
     reg [15:0] p_a = 0, p_b = 0, p_q = 0;
     reg [39:0] r_a = 0, r_b = 0, r_q = 0;
@@ -80,6 +83,7 @@ module gb_regs (
 
     always @(posedge clk) begin
         busy_s <= {busy_s[0], cache_busy};
+        if (busy_s[1]) fl_pend <= 1'b0;
         m_a <= misses;     m_b <= m_a; if (m_a == m_b) m_q <= m_b;
         w_a <= ram_writes; w_b <= w_a; if (w_a == w_b) w_q <= w_b;
         s_a <= stalls;     s_b <= s_a; if (s_a == s_b) s_q <= s_b;
@@ -111,7 +115,7 @@ module gb_regs (
                 12'h111: ram_mask[15:8] <= wdata;
                 12'h112: ram_mask[16] <= wdata[0];
                 12'h113: ram_mask_hi <= wdata;
-                12'h114: if (wdata[0]) flush_tgl <= ~flush_tgl;
+                12'h114: if (wdata[0]) begin flush_tgl <= ~flush_tgl; fl_pend <= 1'b1; end
                 12'h124: boot_addr[7:0] <= wdata;
                 12'h125: boot_addr[11:8] <= wdata[3:0];
                 12'h126: begin boot_we <= 1'b1; boot_data <= wdata; end
@@ -153,7 +157,7 @@ module gb_regs (
                 12'h111: q <= ram_mask[15:8];
                 12'h112: q <= {7'd0, ram_mask[16]};
                 12'h113: q <= ram_mask_hi;
-                12'h114: q <= {7'd0, busy_s[1]};
+                12'h114: q <= {7'd0, busy_s[1] | fl_pend};
                 12'h118: q <= m_q[7:0];
                 12'h119: q <= m_q[15:8];
                 12'h11A: q <= m_q[23:16];

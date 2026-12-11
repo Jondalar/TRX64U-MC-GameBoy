@@ -8,7 +8,9 @@
 //   - the lines top.v computes from the core's own outputs, again before every evaluation: app_pause = gate_frz & !machine_ctl[4]
 //     (top.v:1289), c64_halt_req = machine_ctl[3] | (app_stop & app_pause) (top.v:1293); machine_ctl = 0 as after power-on (top.v:412,
 //     only JTAG writes it);
-//   - the register window cw_*: one access at a time, request for one cpu_clk, data with cw_ack (top.v:536-549, 1608-1620);
+//   - the register window cw_*: one access at a time, request for one cpu_clk, data with cw_ack, a register stage on each side as
+//     top.v has them (top.v:533-549, 1609-1617);
+//   - the debug master (jtag_dbg.v) for the window over JTAG (rtl/trx_jrd.v, trxdbg's `trx`);
 //   - the DDR2 behind mig_arb: c_* reads come back 22..52 ui_clk later in order, writes take their byte mask; e_* is busy one clock in
 //     eight (as tb_gb.cpp's model);
 //   - the app's load sequence (app/lib/gameboy.cc gb.load, app/lib/gba.cc gba.load): the image into the DDR2 (the app's ddr_write), the
@@ -130,22 +132,52 @@ static void ddr_pre_edge()
     }
 }
 
-// the register window, run before every rising edge of cpu_clk: one access, request for one clock, data with the ack
+// the register window, run before every rising edge of cpu_clk: the app's master asks for one clock and waits from the next clock for
+// the ack, which brings the data; top.v puts one register stage on the request (top.v:533-549, cw_*_r) and one on the ack and data
+// (top.v:1609-1617, cw_ack_q, cw_rdata_q), so the core sees the request a clock late and the master its ack a clock late
 enum { B_IDLE, B_ISSUE, B_WAIT, B_DONE };
 static int bus = B_IDLE, bus_we = 0, bus_wait = 0;
 static uint32_t bus_addr = 0;
 static uint8_t bus_wdata = 0, bus_rdata = 0;
+static bool rq_re = false, rq_we = false;           // the request register's input: the master's request this clock
+static uint32_t rq_addr = 0;
+static uint8_t rq_wdata = 0;
+static bool ack_q = false;                          // cw_ack_q, cw_rdata_q
+static uint8_t rdata_q = 0;
 static void cpu_pre_edge()
 {
-    t->cw_we = 0;
-    t->cw_re = 0;
-    if (bus == B_ISSUE) {
-        t->cw_we = bus_we; t->cw_re = !bus_we; t->cw_addr = bus_addr; t->cw_wdata = bus_wdata;
-        bus = B_WAIT; bus_wait = 0;
-    } else if (bus == B_WAIT) {
-        if (t->cw_ack) { bus_rdata = t->cw_rdata; bus = B_DONE; }
+    if (bus == B_WAIT) {
+        if (ack_q) { bus_rdata = rdata_q; bus = B_DONE; }
         else if (++bus_wait > 64) { fprintf(stderr, "tb_l2: no cw_ack for 0x%03X\n", bus_addr); exit(2); }
     }
+    ack_q = t->cw_ack; rdata_q = t->cw_rdata;
+    t->cw_we = rq_we; t->cw_re = rq_re; t->cw_addr = rq_addr; t->cw_wdata = rq_wdata;
+    rq_we = rq_re = false;
+    if (bus == B_ISSUE) {
+        rq_we = bus_we; rq_re = !bus_we; rq_addr = bus_addr; rq_wdata = bus_wdata;
+        bus = B_WAIT; bus_wait = 0;
+    }
+}
+
+// the debug master (blocks/host/jtag_dbg.v:54-79 and top.v:1080, 1142-1145, 1237-1243), run before every rising edge of sys_clk:
+// re or we for one clock; the master takes the read data at the first edge, from the edge of `re` on, at which the host's registered
+// selection (dbg_is_trx, updated at the edge of re or we) and the core's trx_j_rvalid are both high
+enum { J_IDLE, J_ISSUE, J_WAIT, J_DONE };
+static int jt = J_IDLE;
+static bool jt_we = false, jt_pending = false, jt_is_trx = false;
+static uint32_t jt_addr = 0, jt_wdata = 0, jt_rdata = 0;
+static void sys_pre_edge()
+{
+    t->dbg_re = 0; t->dbg_we = 0;
+    if (jt == J_ISSUE) {
+        t->dbg_addr = jt_addr; t->dbg_wdata = jt_wdata; t->dbg_re = !jt_we; t->dbg_we = jt_we;
+        jt_pending = !jt_we;
+        jt = jt_we ? J_DONE : J_WAIT;
+    }
+    t->dbg_trx_sel = (t->dbg_addr >> 12) == 0x101;
+    eval();
+    if (jt_pending && jt_is_trx && t->trx_j_rvalid) { jt_rdata = t->trx_j_rdata; jt_pending = false; jt = J_DONE; }
+    if (t->dbg_re || t->dbg_we) jt_is_trx = t->dbg_trx_sel;
 }
 
 // ---------------------------------------------------------------- time: picoseconds, the next edge of each clock
@@ -160,6 +192,7 @@ static void step()
     if (n_mclk < tn) tn = n_mclk;
     if (n_ui == tn && !t->ui_clk) ddr_pre_edge();
     if (n_cpu == tn && !t->cpu_clk) cpu_pre_edge();
+    if (n_sys == tn && !t->sys_clk) sys_pre_edge();
     if (n_cpu == tn) { t->cpu_clk = !t->cpu_clk; n_cpu += H_CPU; }
     if (n_ui == tn) { t->ui_clk = !t->ui_clk; n_ui += H_UI; if (t->ui_clk) ui_cycle++; }
     if (n_sys == tn) { t->sys_clk = !t->sys_clk; n_sys += H_SYS; }
@@ -180,6 +213,21 @@ static uint8_t rd8(uint32_t a) { return access(a, false, 0); }
 static void wr8(uint32_t a, uint8_t v) { access(a, true, v); }
 static uint32_t rd32(uint32_t a) { uint32_t v = 0; for (int i = 3; i >= 0; i--) v = v << 8 | rd8(a + i); return v; }
 static void wr32(uint32_t a, uint32_t v) { for (int i = 0; i < 4; i++) wr8(a + i, (uint8_t)(v >> (8 * i))); }
+// trxdbg's `trx <off>` (MultiCore tools/trxdbg.py _trx_page): the page to 0x101400, then the word at 0x101000 + (off & 0xFFF) / 4
+static void jt_start(uint32_t addr, bool we, uint32_t v) { jt = J_ISSUE; jt_addr = addr; jt_we = we; jt_wdata = v; }
+static uint32_t jt_wait()
+{
+    for (uint64_t end = now + 100000000ull; jt != J_DONE; step())
+        if (now > end) { fprintf(stderr, "tb_l2: the JTAG read of 0x%06X got no trx_j_rvalid\n", jt_addr); exit(2); }
+    jt = J_IDLE;
+    return jt_rdata;
+}
+static uint32_t jt_read(uint32_t off)
+{
+    jt_start(0x101400, true, off >> 12 & 0xF); jt_wait();
+    jt_start(0x101000 + ((off & 0xFFF) >> 2), false, 0);
+    return jt_wait();
+}
 
 static int fails = 0;
 static void check(bool ok, const char *what)
@@ -303,6 +351,23 @@ int main(int argc, char **argv)
     printf("frame buffers at 0x%08X, 0x%X apart; buffer %u: %zu of %zu words of %u x %u written; %llu e_ writes outside\n", fb_base,
            fb_stride, latest & 3, whole, fb_seen[0].size(), FB_W, FB_H, (unsigned long long)e_outside);
     check(e_outside == 0 && whole == fb_seen[0].size(), "the frames lie where the host's layer reads them (rows of w * 2 bytes)");
+
+    // the window over JTAG (rtl/trx_jrd.v): the words the app reads, one after the other (a word answered before its read is the last
+    // one's), and while the app reads the window itself (the port shared, the JTAG reads' acks not the app's)
+    const uint32_t j_id = jt_read(R_IDENT_ID), j_fb = jt_read(R_VIDEO_FB_BASE);
+    printf("JTAG: ident 0x%08X, fb_base 0x%08X\n", j_id, j_fb);
+    check(j_id == id && j_fb == fb_base, "JTAG reads the window as the app does (trxdbg trx: ident, video.fb_base)");
+    bool app_ok = true;
+    uint32_t j_par = 0;
+    int rounds = 0;
+    for (int k = 0; k < 8; k++) {
+        jt_start(0x101000 + ((R_IDENT_ID & 0xFFF) >> 2), false, 0);
+        for (int i = 0; jt != J_DONE && i < 64; i++, rounds++) app_ok &= rd32(R_VIDEO_FB_BASE) == fb_base;
+        j_par = jt_wait();
+        if (j_par != id) break;
+    }
+    printf("JTAG beside the app: %d app reads of video.fb_base, last JTAG word 0x%08X\n", rounds, j_par);
+    check(app_ok && j_par == id && rounds > 8, "JTAG and the app read the window at the same time, each its own word");
 
     // Freeze: the app's stop holds the machine, its release lets it run on
     app_stop = true;

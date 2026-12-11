@@ -288,13 +288,19 @@ module layer2_gameboy (
     wire [15:0] fb_over;
     wire [7:0]  ddt_rdata, gb_rdata;
     reg  [31:0] frames = 32'd0;
+    // the register blocks' read port, shared with rtl/trx_jrd.v (the JTAG read, in clocks the app leaves free; its ack hidden)
+    wire        j_re, j_ack, ddt_ack;
+    wire [16:0] j_addr;
+    wire        reg_re = cw_re | j_re;
+    wire [16:0] reg_addr = j_re ? j_addr : cw_addr;
     ddt_regs #(.ID(32'h594F4247), .GEOM_LINES(16'd144), .PIX_W(16'd160)) regs (     // ID "GBOY", byte 0 first
-        .clk(cpu_clk), .we(cw_we), .re(cw_re), .addr(cw_addr), .wdata(cw_wdata), .rdata(ddt_rdata), .ack(cw_ack), .irq(cw_irq),
+        .clk(cpu_clk), .we(cw_we), .re(reg_re), .addr(reg_addr), .wdata(cw_wdata), .rdata(ddt_rdata), .ack(ddt_ack), .irq(cw_irq),
         .build(usr_access), .ddr_cal(ddr_cal), .px_we(px_we), .px_re(px_re), .px_rdata(px_rdata),
         .ev_vsync(px_ev_vsync), .ev_flip(px_ev_flip), .ctrl(ctrl), .status(status), .info(frames),
         .fb_latest(fb_latest), .fb_seq(fb_seq), .fb_over(fb_over), .fb_base(fb_base), .fb_stride(fb_stride)
     );
     assign cw_rdata = ddt_rdata | gb_rdata;
+    assign cw_ack = ddt_ack & ~j_ack;
 
     wire        g_cgb, g_has_ram, g_has_rtc, g_correct, g_flush_tgl, g_boot_we, g_rtc_latch, g_rtc_we_tgl;
     wire [2:0]  g_mbc;
@@ -310,7 +316,7 @@ module layer2_gameboy (
     wire [31:0] misses;
     reg  [31:0] ram_writes = 32'd0, stalls = 32'd0;
     gb_regs gregs (
-        .clk(cpu_clk), .we(cw_we), .re(cw_re), .addr(cw_addr), .wdata(cw_wdata), .rdata(gb_rdata),
+        .clk(cpu_clk), .we(cw_we), .re(reg_re), .addr(reg_addr), .wdata(cw_wdata), .rdata(gb_rdata),
         .run(g_run), .cgb(g_cgb), .has_ram(g_has_ram), .has_rtc(g_has_rtc), .mbc(g_mbc), .correct(g_correct), .pad(g_pad),
         .rom_base(g_rom_base), .rom_mask(g_rom_mask), .ram_base(g_ram_base), .ram_mask(g_ram_mask),
         .flush_tgl(g_flush_tgl), .cache_busy(cache_busy), .misses(misses), .ram_writes(ram_writes), .stalls(stalls), .pc(gb_pc),
@@ -558,8 +564,12 @@ module layer2_gameboy (
     assign c2n_sense_o = 1'b0;
     assign c2n_write_en = 1'b0;
     assign c2n_write_o = 1'b0;
-    assign trx_j_rdata = 32'd0;
-    assign trx_j_rvalid = 1'b1;         // the JTAG read of the TRX window completes at once (the decoupler's value)
+    // the window over JTAG (tools/trxdbg.sh trx <off>), read only; out with the host's debug master (features without "jtag")
+    trx_jrd jrd (
+        .sys_clk(sys_clk), .dbg_addr(dbg_addr), .dbg_re(dbg_re), .dbg_we(dbg_we), .dbg_wdata(dbg_wdata), .dbg_trx_sel(dbg_trx_sel),
+        .j_rdata(trx_j_rdata), .j_rvalid(trx_j_rvalid),
+        .cpu_clk(cpu_clk), .cw_re(cw_re), .cw_we(cw_we), .j_re(j_re), .j_addr(j_addr), .rdata(cw_rdata), .j_ack(j_ack)
+    );
     assign tx_view = 16'd0;
     assign win_cram_addr = 10'd0;
     assign win_cram_use = 1'b0;

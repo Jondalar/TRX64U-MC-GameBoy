@@ -60,12 +60,16 @@ module gba_regs (
     reg  [6:0]  rom_last_hi = 7'd0;
     reg  [1:0]  bios_addr_hi = 2'd0;
     (* ASYNC_REG = "TRUE" *) reg [1:0] busy_s = 2'b11;
+    // busy from the CACHE write on: the cache's own busy arrives a few clocks later through two clock crossings, and an app that
+    // reads in between must not see 0 (the l2 bench with the host's register stages read 0, then 1)
+    reg        fl_pend = 1'b0;
     reg [31:0] m_a = 0, m_b = 0, m_q = 0, e_a = 0, e_b = 0, e_q = 0, s_a = 0, s_b = 0, s_q = 0, w_a = 0, w_b = 0, w_q = 0,
                f_a = 0, f_b = 0, f_q = 0, r_a = 0, r_b = 0, r_q = 0;
     reg [7:0]  q = 8'd0;
     assign rdata = q;
     always @(posedge clk) begin
         busy_s <= {busy_s[0], cache_busy};
+        if (busy_s[1]) fl_pend <= 1'b0;
         m_a <= rom_misses;  m_b <= m_a; if (m_a == m_b) m_q <= m_b;
         e_a <= ew_misses;   e_b <= e_a; if (e_a == e_b) e_q <= e_b;
         s_a <= stalls;      s_b <= s_a; if (s_a == s_b) s_q <= s_b;
@@ -84,7 +88,7 @@ module gba_regs (
                 12'h105: rom_last[15:8] <= wdata;
                 12'h106: rom_last[23:16] <= wdata;
                 12'h107: {rom_last_hi, rom_last[24]} <= wdata;
-                12'h108: if (wdata[0]) flush_tgl <= ~flush_tgl;
+                12'h108: if (wdata[0]) begin flush_tgl <= ~flush_tgl; fl_pend <= 1'b1; end
                 12'h11C: bios_addr[7:0] <= wdata;
                 12'h11D: {bios_addr_hi, bios_addr[13:8]} <= wdata;
                 12'h11E: begin bios_we <= 1'b1; bios_data <= wdata; end
@@ -107,7 +111,7 @@ module gba_regs (
                     12'h105: q <= rom_last[15:8];
                     12'h106: q <= rom_last[23:16];
                     12'h107: q <= {rom_last_hi, rom_last[24]};
-                    12'h108: q <= {7'd0, busy_s[1]};
+                    12'h108: q <= {7'd0, busy_s[1] | fl_pend};
                     12'h10C: q <= m_q[7:0];
                     12'h10D: q <= m_q[15:8];
                     12'h10E: q <= m_q[23:16];
