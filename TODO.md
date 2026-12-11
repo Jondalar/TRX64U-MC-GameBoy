@@ -4,9 +4,9 @@ One line per item; details in the specs and the history below.
 
 | # | Item | State |
 |---|---|---|
-| 0 | Example path end to end with both cores as `new_core.py` made them: GitHub pipeline, builder row, pre-release `.cor`, board | pipeline green, pre-releases out; board test open |
+| 0 | Example path end to end with both cores as `new_core.py` made them: GitHub pipeline, builder row, pre-release `.cor`, board | pipeline green, pre-releases out; board 2026-12-11: black (halt line), fixed; board test again |
 | 0.1 | Builder row in `trx64mc-builder` for this repository (the MultiCore session adds it) | done 2026-12-10; host `builder` set |
-| 0.2 | CoreExample audit findings to upstream ([docs/coreexample-audit.md](docs/coreexample-audit.md)) | checked against v0.1.2: all fixed or stated except A6 (partly) and A18 (open) |
+| 0.2 | CoreExample audit findings to upstream ([docs/coreexample-audit.md](docs/coreexample-audit.md)) | checked against v0.1.2: all fixed or stated except A6 (partly) and A18 (open); A28-A32 new (2026-12-11), to the MultiCore session |
 | 1 | `gameboy`: Game Bub vendored + generated, machine on an ideal memory (spec S1, S2, S6) | done 2026-12-10: acid2 pixel-exact, Mooneye baseline |
 | 2 | `gameboy`: cartridge in DDR2, mappers, picture, sound, input, saves, clock (S3-S10) | routed, S4-S9 pass on the bench (2026-12-11); S10 on the board |
 | 3 | `gameboy`: savestates (S11) | open |
@@ -49,3 +49,10 @@ not a fork: an owner cannot fork his own repository).
 - 2026-12-11: `gba` G4 bench (caches against an ideal memory, five programs, stale-line control) green; G7 bench: eleven picture
   programs and the sprite program, hashed, contact sheet; the board's references come with G11.
 - 2026-12-11: `gba` G1 decided with Alex: go at 27,366 LUT (83.9 %), block RAM 67.5 of 75; MultiCore has fuller cores that route.
+- 2026-12-11: the template's placeholder pre-releases `gba-02f99504`, `gba-51666005`, `gameboy-02f99504` and their bitstream entries
+  `bit-gba-7b082b02692f59b5`, `bit-gameboy-baf1921ab4562d8a` deleted with their tags (Alex).
+- 2026-12-11: first board start of both cores (FTP to /SD/cores, the GBA BIOS in /SD/cores/gba/roms): menu fine, after Play black and
+  silent, no boot animation, no BIOS intro. JTAG showed the image in DDR2 and no frame ever written. Cause (found by the MultiCore
+  session): both layer2 files had `app_pause` in the machine's halt line; it is a permission, 1 on the board the whole time. Fixed;
+  `run.sh l2` runs the board top with the host's side and fails with the old line. Audit A31 (debugging in the template), A32 (no
+  layer2 bench in the template).

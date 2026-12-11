@@ -1,6 +1,7 @@
 # Spec: Game Boy and Game Boy Color core (`cores/gameboy/`)
 
-**Status:** built and routed, not yet on the board (2026-12-11): `chisel/` (Game Bub vendored, our top with its audio filter),
+**Status:** built and routed (2026-12-11); the first board start was black and silent (`app_pause` in the machine's halt line, fixed the
+same day, `run.sh l2` added): `chisel/` (Game Bub vendored, our top with its audio filter),
 `layer2_gameboy.v` with `rtl/gb_*.v`, the app `app/lib/gameboy.cc`. `sim/run.sh all` passes S4-S9 and acid2 on the board's path; the
 builder routed it (S3). Open: S10 (the app's save path, on the board), savestates (S11), the board (S12), the Mooneye question (section 1).
 **Replaces:** TRX64U MultiCore T173 (`docs/specs/T173-gameboy-core.md` there, PROPOSED 2026-11-05). T173 planned a DFX core in `pb_l2`
@@ -60,6 +61,12 @@ Bench results (`sim/run.sh`, SameBoy boot ROMs):
   boot plays its own sound into the window.
 - S9 (`run.sh pad`, `sim/pad/`): the app's eight bits, both joysticks (fire = A) and the keys Space, F3, F1 give the right select-line
   nibbles, nothing pressed reads all released; with two expectations swapped the run fails.
+- l2 (`run.sh l2`, `sim/l2/`): `layer2_gameboy.v` itself, as `tools/build_core.sh` stages it for Vivado, with the host's side as
+  `blocks/host/top.v` gives it on the board (`app_pause = gate_frz & !machine_ctl[4]`, `c64_halt_req`, the `cw_*` window, the DDR2 ports,
+  models of MMCM and BUFG in `l2/unisim.v`) and loaded in the app's order (dmg-acid2, SameBoy's boot ROMs): the machine runs, counts
+  frames, publishes a frame through `e_*`, the PC moves; the app's stop holds it (STATUS held, no frame) and its release lets it run on.
+  The control, `app_pause` back in the halt line, fails four checks. The benches above build their own top around the machine and never
+  ran `layer2_gameboy.v`: that line held the machine from power-on and the first board start (2026-12-11) was black and silent.
 - Game Bub's MBC1 used BANK2 as the RAM bank in mode 0 as well (Mooneye `mbc1/ram_256kb`, `bits_mode`); fixed in `chisel/src/trx/TrxMbc1.scala`.
 
 ## 2. Decisions (Alex, 2026-12-10)

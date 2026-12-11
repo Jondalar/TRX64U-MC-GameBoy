@@ -28,6 +28,10 @@
 #   GBA_BIOS=... cores/gba/sim/run.sh rtc     only the cartridge clock (rtc/): the app's clock arithmetic against Python's datetime, then
 #                                             the clock written at the start, read by a program through the GPIO port after some seconds,
 #                                             across a leap day and a year end; the controls (a frozen clock expected) must fail
+#   GBA_BIOS=... cores/gba/sim/run.sh l2      only the layer2 bench (../../gameboy/sim/l2/): layer2_gba.v as tools/build_core.sh stages it,
+#                                             with the host's side as top.v gives it on the board, loaded as the app loads; it must run,
+#                                             count frames, publish a frame, hold on Freeze and run on; the control (app_pause in the halt
+#                                             line, the black board of 2026-12-11) must fail
 set -euo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
 CORE="$(cd "$HERE/.." && pwd)"
@@ -178,5 +182,8 @@ if [ "$what" = all ] || [ "$what" = rtc ]; then
     if python3 -I "$HERE/rtc/check_rtc.py" "$CACHE/rtc.log" --frozen > /dev/null; then echo "FAIL clock (control): passed"; bad=1
     else echo "ok   clock (control): a frozen clock fails"; fi
   done
+fi
+if [ "$what" = all ] || [ "$what" = l2 ]; then
+  "$HERE/../../gameboy/sim/l2/l2.sh" gba "$CACHE" "$CACHE/gba-tests/arm/arm.gba" "$GBA_BIOS" || bad=1
 fi
 [ $bad = 0 ] && echo "run.sh: all as expected" || { echo "run.sh: not as expected"; exit 1; }

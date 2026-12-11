@@ -1,0 +1,303 @@
+// SPDX-License-Identifier: CERN-OHL-S-2.0
+// The layer2 bench of both cores (cores/gameboy/sim/run.sh l2, cores/gba/sim/run.sh l2): the core's board top, layer2_gameboy.v or
+// layer2_gba.v, as it is, with the host's side as blocks/host/top.v gives it on the board. The machine benches (tb_gb.cpp, tb_gba.cpp) build
+// their own top around the machine and never saw layer2; there a halt line held both machines from power-on and the board showed black.
+//
+// What stands in for the host:
+//   - the clocks cpu_clk 100 MHz, ui_clk 75 MHz, sys_clk 31.5 MHz, mclk 12.288 MHz; the core's own clock from l2/unisim.v's MMCM model;
+//   - the lines top.v computes from the core's own outputs, again before every evaluation: app_pause = gate_frz & !machine_ctl[4]
+//     (top.v:1289), c64_halt_req = machine_ctl[3] | (app_stop & app_pause) (top.v:1293); machine_ctl = 0 as after power-on (top.v:412,
+//     only JTAG writes it);
+//   - the register window cw_*: one access at a time, request for one cpu_clk, data with cw_ack (top.v:536-549, 1608-1620);
+//   - the DDR2 behind mig_arb: c_* reads come back 22..52 ui_clk later in order, writes take their byte mask; e_* is busy one clock in
+//     eight (as tb_gb.cpp's model);
+//   - the app's load sequence (app/lib/gameboy.cc gb.load, app/lib/gba.cc gba.load): the image into the DDR2 (the app's ddr_write), the
+//     registers in the app's order, the cache flush, the boot ROM or BIOS, then run.
+//
+//   tb_l2 --rom FILE [--boot FILE (gba: the BIOS, 16 KiB)] [--frames N]
+//
+// Checks: the machine runs (STATUS b1 "held" 0), N frames counted (machine.frames), a frame published to the frame buffers
+// (video.fb_latest b7, e_* writes), on the Game Boy the PC moves; then Freeze: the app's stop (app_stop) holds the machine (STATUS b1 1,
+// frames stand still) and its release lets it run on.
+// Exit: 0 pass, 1 fail, 2 error.
+#include "l2top.h"        // l2.sh: the Verilated top (VTOP) and the core (CORE_GB or CORE_GBA)
+#include "verilated.h"
+#include "regs.h"          // l2.sh: R_<BLOCK>_<PROPERTY>, the register offsets of the core's app/gateware.toml
+#include <cstdint>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <deque>
+#include <unordered_map>
+#include <vector>
+#ifdef CORE_GB
+#include "../../app/lib/gb_bootroms.h"
+#endif
+
+static VTOP *t;
+
+static std::vector<uint8_t> load(const char *path)
+{
+    FILE *f = fopen(path, "rb");
+    if (!f) { fprintf(stderr, "tb_l2: cannot open %s\n", path); exit(2); }
+    std::vector<uint8_t> v;
+    uint8_t buf[65536];
+    size_t n;
+    while ((n = fread(buf, 1, sizeof buf, f)) > 0) v.insert(v.end(), buf, buf + n);
+    fclose(f);
+    return v;
+}
+
+// ---------------------------------------------------------------- the DDR2: 64 KiB pages on demand, byte addresses
+struct Ddr {
+    std::unordered_map<uint32_t, std::vector<uint8_t>> pages;
+    uint8_t &at(uint32_t a)
+    {
+        auto &p = pages[a >> 16];
+        if (p.empty()) p.assign(65536, 0);
+        return p[a & 0xFFFF];
+    }
+} ddr;
+
+// ---------------------------------------------------------------- the host's side
+static uint8_t machine_ctl = 0;     // top.v:412, power-on value
+static bool app_stop = false;       // top.v: app_s2[1] & !dbg_own, the app's C64_STOP (Freeze)
+
+static void host_lines()
+{
+    const bool app_pause = t->gate_frz && !(machine_ctl >> 4 & 1);                     // top.v:1289
+    t->app_pause = app_pause;
+    t->app_stop = app_stop;
+    t->machine_ctl = machine_ctl;
+    t->c64_halt_req = (machine_ctl >> 3 & 1) | (app_stop && app_pause);                // top.v:1293
+}
+static void eval()
+{
+    host_lines();
+    t->eval();
+    host_lines();       // gate_frz is the core's output: once more with its new value
+    t->eval();
+}
+
+// the DDR2 model, run before every rising edge of ui_clk
+struct Rd { uint32_t byte; uint64_t due; };
+static std::deque<Rd> rq;
+static uint64_t ui_cycle = 0, e_writes = 0, c_reads = 0, c_writes = 0;
+static uint32_t lcg = 1;
+static void ddr_pre_edge()
+{
+    t->c_rd_valid = 0;
+    if (!rq.empty() && rq.front().due <= ui_cycle) {
+        for (int i = 0; i < 4; i++) {
+            uint32_t w = 0;
+            for (int j = 0; j < 4; j++) w |= (uint32_t)ddr.at(rq.front().byte + i * 4 + j) << (8 * j);
+            t->c_rd_data[i] = w;
+        }
+        t->c_rd_valid = 1;
+        rq.pop_front();
+    }
+    t->c_rdy = 1;                   // mig_arb: c_rdy = ok && c_en, the cartridge port first (blocks/host/ddr2_port.v)
+    t->c_wdf_rdy = 1;
+    lcg = lcg * 1103515245u + 12345u;
+    t->e_rdy = ((lcg >> 16) % 8) != 0;
+    if (t->e_en && t->e_rdy && t->e_cmd == 0) {
+        const uint32_t a = t->e_addr * 2u;
+        for (int j = 0; j < 16; j++)
+            if (!(t->e_wdf_mask >> j & 1)) ddr.at(a + j) = (t->e_wdf_data[j / 4] >> (8 * (j % 4))) & 0xFF;
+        e_writes++;
+    }
+    if (t->c_en && t->c_rdy) {
+        const uint32_t a = t->c_addr * 2u;
+        if (t->c_cmd == 1) {
+            rq.push_back({ a, ui_cycle + 22 + (lcg >> 8) % 31 });
+            c_reads++;
+        } else {
+            for (int j = 0; j < 16; j++)
+                if (!(t->c_wdf_mask >> j & 1)) ddr.at(a + j) = (t->c_wdf_data[j / 4] >> (8 * (j % 4))) & 0xFF;
+            c_writes++;
+        }
+    }
+}
+
+// the register window, run before every rising edge of cpu_clk: one access, request for one clock, data with the ack
+enum { B_IDLE, B_ISSUE, B_WAIT, B_DONE };
+static int bus = B_IDLE, bus_we = 0, bus_wait = 0;
+static uint32_t bus_addr = 0;
+static uint8_t bus_wdata = 0, bus_rdata = 0;
+static void cpu_pre_edge()
+{
+    t->cw_we = 0;
+    t->cw_re = 0;
+    if (bus == B_ISSUE) {
+        t->cw_we = bus_we; t->cw_re = !bus_we; t->cw_addr = bus_addr; t->cw_wdata = bus_wdata;
+        bus = B_WAIT; bus_wait = 0;
+    } else if (bus == B_WAIT) {
+        if (t->cw_ack) { bus_rdata = t->cw_rdata; bus = B_DONE; }
+        else if (++bus_wait > 64) { fprintf(stderr, "tb_l2: no cw_ack for 0x%03X\n", bus_addr); exit(2); }
+    }
+}
+
+// ---------------------------------------------------------------- time: picoseconds, the next edge of each clock
+static uint64_t now = 0;
+static const uint64_t H_CPU = 5000, H_UI = 6667, H_SYS = 15859, H_MCLK = 40687;
+static uint64_t n_cpu = H_CPU, n_ui = H_UI, n_sys = H_SYS, n_mclk = H_MCLK;
+static void step()
+{
+    uint64_t tn = n_cpu;
+    if (n_ui < tn) tn = n_ui;
+    if (n_sys < tn) tn = n_sys;
+    if (n_mclk < tn) tn = n_mclk;
+    if (n_ui == tn && !t->ui_clk) ddr_pre_edge();
+    if (n_cpu == tn && !t->cpu_clk) cpu_pre_edge();
+    if (n_cpu == tn) { t->cpu_clk = !t->cpu_clk; n_cpu += H_CPU; }
+    if (n_ui == tn) { t->ui_clk = !t->ui_clk; n_ui += H_UI; if (t->ui_clk) ui_cycle++; }
+    if (n_sys == tn) { t->sys_clk = !t->sys_clk; n_sys += H_SYS; }
+    if (n_mclk == tn) { t->mclk = !t->mclk; n_mclk += H_MCLK; }
+    now = tn;
+    eval();
+}
+static void run_us(uint64_t us) { const uint64_t end = now + us * 1000000ull; while (now < end) step(); }
+
+static uint8_t access(uint32_t addr, bool we, uint8_t v)
+{
+    bus = B_ISSUE; bus_we = we; bus_addr = addr; bus_wdata = v;
+    while (bus != B_DONE) step();
+    bus = B_IDLE;
+    return bus_rdata;
+}
+static uint8_t rd8(uint32_t a) { return access(a, false, 0); }
+static void wr8(uint32_t a, uint8_t v) { access(a, true, v); }
+static uint32_t rd32(uint32_t a) { uint32_t v = 0; for (int i = 3; i >= 0; i--) v = v << 8 | rd8(a + i); return v; }
+static void wr32(uint32_t a, uint32_t v) { for (int i = 0; i < 4; i++) wr8(a + i, (uint8_t)(v >> (8 * i))); }
+
+static int fails = 0;
+static void check(bool ok, const char *what)
+{
+    printf("%s %s\n", ok ? "ok  " : "FAIL", what);
+    if (!ok) fails++;
+}
+
+// ---------------------------------------------------------------- the app's load sequence
+#ifdef CORE_GB
+// app/lib/gameboy.cc: ROM_OFF 0, RAM_OFF 0x800000 in the window 0x01000000; the header table as the app's (header())
+static void app_load(const std::vector<uint8_t> &rom, const std::vector<uint8_t> &)
+{
+    if (rom.size() < 0x150) { fprintf(stderr, "tb_l2: the image is shorter than its header\n"); exit(2); }
+    const uint8_t type = rom[0x147];
+    uint8_t mbc = 0;
+    bool ram = false, rtc = false;
+    switch (type) {
+    case 0x00: break;
+    case 0x01: mbc = 1; break;
+    case 0x02: case 0x03: mbc = 1; ram = true; break;
+    case 0x05: case 0x06: mbc = 2; ram = true; break;
+    case 0x0F: case 0x10: mbc = 3; rtc = true; ram = type == 0x10; break;
+    case 0x11: mbc = 3; break;
+    case 0x12: case 0x13: mbc = 3; ram = true; break;
+    case 0x19: case 0x1C: mbc = 4; break;
+    case 0x1A: case 0x1B: case 0x1D: case 0x1E: mbc = 4; ram = true; break;
+    default: fprintf(stderr, "tb_l2: cartridge type 0x%02X\n", type); exit(2);
+    }
+    static const uint32_t RAM_SIZES[] = { 0, 2048, 8192, 32768, 131072, 65536 };
+    uint32_t ram_size = mbc == 2 ? 512 : (ram && rom[0x149] < 6 ? RAM_SIZES[rom[0x149]] : 0);
+    const bool cgb = rom[0x143] & 0x80;
+    uint32_t rom_size = 32768;
+    while (rom_size < rom.size()) rom_size <<= 1;
+    for (uint32_t i = 0; i < rom.size(); i++) ddr.at(0x01000000 + i) = rom[i];
+    for (uint32_t i = 0; i < ram_size; i++) ddr.at(0x01800000 + i) = 0xFF;
+    wr32(R_GB_ROM_BASE, 0x01000000);
+    wr32(R_GB_ROM_MASK, rom_size - 1);
+    wr32(R_GB_RAM_BASE, 0x01800000);
+    wr32(R_GB_RAM_MASK, ram_size ? ram_size - 1 : 0);
+    const uint8_t cfg = (uint8_t)((cgb ? 2 : 0) | (ram_size ? 4 : 0) | (rtc ? 8 : 0) | (mbc << 4));
+    wr8(R_GB_CTRL, cfg);
+    wr8(R_GB_CACHE, 1);
+    for (int i = 0; i < 1000 && (rd8(R_GB_CACHE) & 1); i++) run_us(10);
+    check(!(rd8(R_GB_CACHE) & 1), "the cartridge cache clears");
+    // boot_load(): the DMG boot ROM at 0, the CGB one at 256 (the setting "Animation")
+    const struct { uint32_t at, n; const uint8_t *b; } parts[2] = { { 0, 256, gb_boot_dmg }, { 256, 2304, gb_boot_cgb } };
+    for (auto &p : parts) {
+        wr8(R_GB_BOOT_ADDR, (uint8_t)p.at);
+        wr8(R_GB_BOOT_ADDR + 1, (uint8_t)(p.at >> 8));
+        for (uint32_t i = 0; i < p.n; i++) wr8(R_GB_BOOT_DATA, p.b[i]);
+    }
+    wr8(R_GB_CTRL, cfg | 1);
+}
+static uint32_t progress() { return rd8(R_GB_PC) | (uint32_t)rd8(R_GB_PC + 1) << 8; }
+#else
+// app/lib/gba.cc: the image at 0x01000000 + ROM_OFF (0x01000000) = rtl/gba_mem.v ROM_BASE 0x02000000; no save, no clock (cfg 0)
+static void app_load(const std::vector<uint8_t> &rom, const std::vector<uint8_t> &bios)
+{
+    wr8(R_GBA_CTRL, 0);
+    wr8(R_GBA_BIOS_ADDR, 0);
+    wr8(R_GBA_BIOS_ADDR + 1, 0);
+    for (uint32_t i = 0; i < 16384; i++) wr8(R_GBA_BIOS_DATA, i < bios.size() ? bios[i] : 0);
+    for (uint32_t i = 0; i < rom.size(); i++) ddr.at(0x02000000 + i) = rom[i];
+    wr32(R_GBA_ROM_LAST, (uint32_t)rom.size() - 1);
+    const uint8_t cfg = 0;
+    wr8(R_GBA_CTRL, cfg);
+    wr8(R_GBA_CACHE, 1);
+    for (int i = 0; i < 1000 && (rd8(R_GBA_CACHE) & 1); i++) run_us(10);
+    check(!(rd8(R_GBA_CACHE) & 1), "the cartridge cache clears");
+    wr8(R_GBA_CTRL, cfg | 1);
+}
+static uint32_t progress() { return rd32(R_GBA_STALLS) ^ rd32(R_GBA_ROM_MISSES) << 8 ^ rd32(R_GBA_EW_MISSES) << 16; }
+#endif
+
+int main(int argc, char **argv)
+{
+    Verilated::commandArgs(argc, argv);
+    const char *rom_path = nullptr, *boot_path = nullptr;
+    int frames_wanted = 3;
+    for (int i = 1; i < argc; i++) {
+        if (!strcmp(argv[i], "--rom") && i + 1 < argc) rom_path = argv[++i];
+        else if (!strcmp(argv[i], "--boot") && i + 1 < argc) boot_path = argv[++i];
+        else if (!strcmp(argv[i], "--frames") && i + 1 < argc) frames_wanted = atoi(argv[++i]);
+    }
+    if (!rom_path) { fprintf(stderr, "usage: tb_l2 --rom FILE [--boot FILE] [--frames N]\n"); return 2; }
+    const std::vector<uint8_t> rom = load(rom_path);
+    const std::vector<uint8_t> boot = boot_path ? load(boot_path) : std::vector<uint8_t>();
+
+    t = new VTOP;
+    // power-on: every reset of the host for 2 us, ddr_calib high (the DDR2 calibrated)
+    t->cpu_rst = 1; t->ui_rst = 1; t->sys_rst = 1; t->mclk_rst = 1; t->ddr_calib = 1;
+    eval();
+    run_us(2);
+    t->cpu_rst = 0; t->ui_rst = 0; t->sys_rst = 0; t->mclk_rst = 0;
+    run_us(20);
+    const uint32_t id = rd32(R_IDENT_ID);
+    printf("ident 0x%08X\n", id);
+
+    app_load(rom, boot);
+    const uint32_t p0 = progress();
+    run_us(200);
+    check(!(rd8(R_MACHINE_STATUS) & 2), "the machine runs after the load (STATUS b1 held = 0)");
+
+    // N frames, at most 20 ms each (both machines draw one in 16.7 ms) after 100 ms for the start: the Game Boy's boot ROM keeps the LCD off
+    // while it clears the video memory and unpacks the logo (about 60 ms on this bench), and gb_video counts no frame meanwhile
+    const uint32_t f0 = rd32(R_MACHINE_FRAMES);
+    uint32_t f = f0;
+    for (int ms = 0; ms < 100 + 20 * frames_wanted && f - f0 < (uint32_t)frames_wanted; ms++) { run_us(1000); f = rd32(R_MACHINE_FRAMES); }
+    printf("frames %u, e_ writes %llu, c_ reads %llu, c_ writes %llu\n", f - f0, (unsigned long long)e_writes,
+           (unsigned long long)c_reads, (unsigned long long)c_writes);
+    check(f - f0 >= (uint32_t)frames_wanted, "the machine counts frames (machine.frames)");
+    const uint8_t latest = rd8(R_VIDEO_FB_LATEST);
+    check((latest & 0x80) && e_writes > 0, "a frame is published to the frame buffers (video.fb_latest b7, e_ writes)");
+    check(progress() != p0, "the machine moves (GB: the PC; GBA: cache misses and stalls)");
+
+    // Freeze: the app's stop holds the machine, its release lets it run on
+    app_stop = true;
+    run_us(20);
+    check(rd8(R_MACHINE_STATUS) & 2, "Freeze: the app's stop holds the machine (STATUS b1 = 1)");
+    const uint32_t fz = rd32(R_MACHINE_FRAMES);
+    run_us(40000);
+    check(rd32(R_MACHINE_FRAMES) == fz, "Freeze: no frame while held");
+    app_stop = false;
+    run_us(40000);
+    check(!(rd8(R_MACHINE_STATUS) & 2) && rd32(R_MACHINE_FRAMES) != fz, "Freeze released: the machine runs on");
+
+    printf("%s\n", fails ? "FAIL" : "PASS");
+    t->final();
+    delete t;
+    return fails ? 1 : 0;
+}

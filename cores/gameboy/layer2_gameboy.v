@@ -264,7 +264,9 @@ module layer2_gameboy (
     // CTRL (0x0A0, ddt_regs): b0 reset hold, b1 halt (Freeze). The machine is held in reset until the app sets gb_regs CTRL.run.
     wire [7:0]  ctrl;
     wire        g_run;
-    wire        halt = c64_halt_req | mc_halt_s[1] | machine_ctl[1] | ctrl[1] | app_pause;
+    // app_pause is no pause request: it says whether the app's C64_STOP may pause this core (top.v: gate_frz & !machine_ctl[4]), 1 on the
+    // board the whole time; the stop itself comes through c64_halt_req. In this line it held the machine from power-on (black, silent).
+    wire        halt = c64_halt_req | mc_halt_s[1] | machine_ctl[1] | ctrl[1];
     reg         halted_q = 1'b0;
     always @(posedge cpu_clk) halted_q <= halt;
     wire        m_rst_cpu = cpu_rst | ctrl[0] | ~g_run;

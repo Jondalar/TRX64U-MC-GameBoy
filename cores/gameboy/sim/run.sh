@@ -15,6 +15,10 @@
 #                                       again as a Game Boy Color program at double speed (the sound must not change)
 #   cores/gameboy/sim/run.sh pad        only the button bench (pad/): every source of gb_pad alone reaches its bit of P1; the control (two
 #                                       expectations swapped) must fail
+#   cores/gameboy/sim/run.sh l2         only the layer2 bench (l2/): layer2_gameboy.v as tools/build_core.sh stages it, with the host's side as
+#                                       top.v gives it on the board, loaded as the app loads; it must run, count frames, publish a frame,
+#                                       hold on Freeze and run on; the control (app_pause in the halt line, the black board of 2026-12-11)
+#                                       must fail
 #   BOOT_DMG=... BOOT_CGB=...           the user's own boot ROM files instead of SameBoy's (never committed)
 set -euo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
@@ -147,10 +151,10 @@ pad() {   # pad <obj dir>
 
 fetch
 case "$what" in
-  all|acid2|mooneye|banks|sound|pad) ;;
-  *) echo "usage: run.sh [all|acid2|mooneye|banks|sound|pad]"; exit 2 ;;
+  all|acid2|mooneye|banks|sound|pad|l2) ;;
+  *) echo "usage: run.sh [all|acid2|mooneye|banks|sound|pad|l2]"; exit 2 ;;
 esac
-build "$CACHE/obj"
+[ "$what" = l2 ] || build "$CACHE/obj"
 { [ "$what" = all ] || [ "$what" = acid2 ]; } && acid2 "$CACHE/obj" ideal
 { [ "$what" = all ] || [ "$what" = banks ]; } && banks "$CACHE/obj" ideal
 { [ "$what" = all ] || [ "$what" = sound ]; } && sound "$CACHE/obj"
@@ -167,4 +171,5 @@ if [ "$what" = all ] || [ "$what" = acid2 ]; then
   else echo "pass cgb-acid2 (corrected): the picture differs from the raw colours"; fi
 fi
 { [ "$what" = all ] || [ "$what" = mooneye ]; } && mooneye "$CACHE/obj"
+{ [ "$what" = all ] || [ "$what" = l2 ]; } && { "$HERE/l2/l2.sh" gameboy "$CACHE" "$CACHE/dmg-acid2.gb" || fails=$((fails + 1)); }
 [ $fails = 0 ] && echo "run.sh: all as expected" || { echo "run.sh: $fails not as expected"; exit 1; }

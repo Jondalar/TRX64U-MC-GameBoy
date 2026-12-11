@@ -1,6 +1,7 @@
 # Spec: Game Boy Advance core (`cores/gba/`)
 
-**Status:** built and routed (2026-12-11, pre-release `gba-fa4da3d5`): `chisel/src/trx/TrxGba.scala` around Game Bub's machine, `rtl/gamebub_gba.sv` generated,
+**Status:** built and routed (2026-12-11, pre-release `gba-fa4da3d5`); the first board start was black, no BIOS intro (`app_pause` in the
+machine's halt line, fixed the same day, `run.sh l2` added): `chisel/src/trx/TrxGba.scala` around Game Bub's machine, `rtl/gamebub_gba.sv` generated,
 `layer2_gba.v` with `rtl/gba_*.v`, the app `app/lib/gba.cc` (clock arithmetic in `app/lib/gba_clock.h`), the bench `sim/run.sh`. Open:
 the board (G11) and with it G7's references.
 **Replaces:** TRX64U MultiCore T183 (`docs/specs/T183-gba-core.md` there, PROPOSED). T183's verdict stands as the risk of this core: the
@@ -107,6 +108,11 @@ time, so no header bytes are in the repository) start after the BIOS's intro (ab
 - G10 clock, the app's half (`rtc/clock_test.cpp`, `rtc/check_clock.py`): `gba_clock.h` against Python's datetime, 687 cases (dates
   2000-2099 with leap days, month and year ends, weekday offsets, the round trip, the clock at load: saved plus the time off, saved
   when there is no wall clock, the wall clock when nothing is saved); the control that expects a saved clock unchanged fails.
+- l2 (`run.sh l2`, the bench `../../gameboy/sim/l2/` of both cores): `layer2_gba.v` itself, as `tools/build_core.sh` stages it (the
+  `ddt_regs` override applied), with the host's side as `blocks/host/top.v` gives it on the board and loaded in the app's order (the
+  user's BIOS, jsmolka's `arm.gba`): the machine runs, counts frames, publishes a frame, its caches miss and stall; the app's stop holds
+  it and its release lets it run on. The control, `app_pause` back in the halt line, fails four checks; that line held the machine from
+  power-on and the first board start (2026-12-11) showed no BIOS intro.
 - G4 caches (`run.sh mem`, `mem/make_mem.py`, `mem/check_mem.py`): the bench built a second time with an ideal memory in place of
   `gba_mem` (`sim_gba.v` `IDEAL`: ROM data the next clock, EWRAM and save two clocks after the request, never held). Five programs leave
   the same dump (EWRAM 256 KiB, the save memory, the picture) both ways: romwalk (a 2 MiB image: its upper MiB summed in order, 6,000
