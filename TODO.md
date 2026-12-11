@@ -11,8 +11,8 @@ One line per item; details in the specs and the history below.
 | 2 | `gameboy`: cartridge in DDR2, mappers, picture, sound, input, saves, clock (S3-S10) | routed, S4-S9 pass on the bench (2026-12-11); S10 on the board |
 | 3 | `gameboy`: savestates (S11) | open |
 | 4 | `gameboy`: board session (S12) | open |
-| 5 | `gba`: fit gate G1 | yosys: over (about 37k of 32.6k LUT); Vivado run open, then go/no-go with Alex |
-| 6 | `gba`: the rest per spec | built ahead of G1 (2026-12-11, Alex: "bis zum fertigen gba"): machine, memories, app, bench (G5 via jsmolka, G6, G8, G9 buttons, save memory and EEPROM reload, G10 pass); G1 (Vivado: block RAM over, fixed; then LUT over, sprite buffer rewritten), G4, G7, G11 open |
+| 5 | `gba`: fit gate G1 | Vivado (2026-12-11, third run): routed, 27,366 LUT (83.9 %), block RAM 67.5/75, WNS +0.239 ns; go/no-go with Alex |
+| 6 | `gba`: the rest per spec | built ahead of G1 (2026-12-11, Alex: "bis zum fertigen gba"): machine, memories, app, bench (G5 via jsmolka, G6, G8, G9 buttons, save memory and EEPROM reload, G10 pass); G1/G3 (routed, WNS +0.239 ns, 83.9 % LUT, pre-release gba-fa4da3d5); G4 bench green; G7 bench drawn, references from the board open; G11 open |
 
 Not built by decision (Alex, 2026-12-10): Super Game Boy, mappers other than MBC1/2/3/5, rewind, cheats, link cable; for `gba` also
 savestates, 2x resolution, shaders, sensors. Untested by decision: the GitHub-fork behaviour of CoreExample (this repository is a copy,
@@ -44,3 +44,7 @@ not a fork: an owner cannot fork his own repository).
   both caches 8 KiB.
 - 2026-12-11: `gba` second Vivado run: block RAM fits, LUTs do not (about 95 %). Game Bub's sprite line buffer rebuilt as LUT RAM with
   valid bits (one edit of the vendored tree, proven by an old/new picture comparison), the host without its C64 video path.
+- 2026-12-11: `gba` routed (third run): WNS +0.239 ns, 27,366 LUT (83.9 %), block RAM 67.5 of 75; pipeline green, pre-release
+  `gba-fa4da3d5`.
+- 2026-12-11: `gba` G4 bench (caches against an ideal memory, five programs, stale-line control) green; G7 bench: eleven picture
+  programs and the sprite program, hashed, contact sheet; the board's references come with G11.

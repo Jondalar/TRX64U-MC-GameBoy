@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: CERN-OHL-S-2.0
-# The benches of the Game Boy Advance core (spec docs/specs/gba.md G4, G5, G9), on a laptop: Verilator and python3. The machine runs on the
+# The benches of the Game Boy Advance core (spec docs/specs/gba.md G4-G10), on a laptop: Verilator and python3. The machine runs on the
 # board's path only (rtl/gba_mem.v against a DDR2 model, rtl/gba_video.v and blocks/ddt/ddt_pixw.v into the frame buffers). The test
 # programs are jsmolka/gba-tests (MIT), fetched at a pinned commit into sim/.cache/ (not committed); each draws "All tests passed" or
 # "Failed test NNN", which check_text.py reads from the frame buffer.
@@ -14,6 +14,15 @@
 #                                             a reading program on a fresh machine, which must find them; without it, it must not
 #   GBA_BIOS=... cores/gba/sim/run.sh swi     only the BIOS calls (swi/): Div, Sqrt, ArcTan2, CpuSet, CpuFastSet, LZ77, RL, Huffman, BitUnPack,
 #                                             the affine sets and VBlankIntrWait against values computed here; the control must fail
+#   GBA_BIOS=... cores/gba/sim/run.sh mem     only the memories behind the caches (mem/, G4): two programs of our own (the ROM walked in order, with
+#                                             conflicting strides and past its end; a routine running in EWRAM writing and reading back) and
+#                                             three of jsmolka's leave the same dump (EWRAM, save memory, picture) through the caches as through
+#                                             an ideal memory (sim_gba.v IDEAL), and our two programs' results are the computed ones; the
+#                                             control, the caches with a write that hits leaving the line stale (GBA_MEM_STALE_TEST), must differ
+#   GBA_BIOS=... cores/gba/sim/run.sh pic     only the pictures (pic/, obj/, G7): the video modes 0-5, windows, the colour effects and 34
+#                                             sprites, drawn and hashed against the hashes of pictures checked on the board (pic/pic.expect;
+#                                             none yet); every picture must have colours and must hash otherwise with red and blue swapped;
+#                                             a contact sheet in .cache/pic/sheet.png, the programs in .cache/pic/*.gba for the board
 #   GBA_BIOS=... cores/gba/sim/run.sh sound   only the sound (sound/): each PSG channel and direct sound A from DMA alone shows its
 #                                             frequency, everything off is silent
 #   GBA_BIOS=... cores/gba/sim/run.sh rtc     only the cartridge clock (rtc/): the app's clock arithmetic against Python's datetime, then
@@ -97,6 +106,56 @@ if [ "$what" = all ] || [ "$what" = swi ]; then
   python3 -I "$HERE/swi/check_swi.py" "$CACHE/swi.ppm" || bad=1
   if python3 -I "$HERE/swi/check_swi.py" "$CACHE/swi.ppm" --control > /dev/null; then echo "FAIL swi (control): passed"; bad=1
   else echo "ok   swi (control): one expected value changed fails"; fi
+fi
+if [ "$what" = all ] || [ "$what" = mem ]; then
+  # G4: the same programs through the caches and through the ideal memory must leave the same dumps; the stale-line build must not
+  variant() {                                            # variant NAME DEFINE: a second bench binary in .cache/obj_NAME
+    local o="$CACHE/obj_$1"
+    if [ ! -x "$o/Vsim_gba" ] || [ -n "$(find "$HERE/sim_gba.v" "$HERE/tb_gba.cpp" "$CORE/rtl" "$CORE/../../blocks/ddt/ddt_pixw.v" -newer "$o/Vsim_gba" 2>/dev/null)" ]; then
+      verilator --cc --exe --build -O3 --x-assign fast --x-initial fast -Wno-fatal -Wno-lint -Wno-style --top-module sim_gba "-D$2" \
+        -Mdir "$o" "$HERE/sim_gba.v" "$CORE/rtl/gba_pad.v" "$CORE/rtl/gba_bios.v" "$CORE/rtl/gamebub_gba.sv" "$CORE/rtl/gba_mem.v" \
+        "$CORE/rtl/gba_video.v" "$CORE/../../blocks/ddt/ddt_pixw.v" "$HERE/tb_gba.cpp" \
+        -CFLAGS "-O2 -D$2" -j "$JOBS" > "$o.log" 2>&1 || { tail -20 "$o.log"; echo "run.sh: the $1 bench does not build"; exit 2; }
+    fi
+  }
+  variant ideal IDEAL
+  variant stale GBA_MEM_STALE_TEST
+  same() {                                               # same NAME IMAGE FRAMES SAVE: cached and ideal dumps equal
+    local n="$1" img="$2" fr="$3" sv="$4" c
+    c="$CACHE/mem_$(echo "$1" | tr / _)"
+    "$obj/Vsim_gba" --bios "$GBA_BIOS" --rom "$img" --frames "$fr" --save "$sv" --out "$c.ppm" --dump "$c.dump" --stats 2> "$c.log" \
+      || { echo "FAIL mem $n: the bench stopped"; return 1; }
+    "$CACHE/obj_ideal/Vsim_gba" --bios "$GBA_BIOS" --rom "$img" --frames "$fr" --save "$sv" --out "$c.ideal.ppm" --dump "$c.ideal.dump" \
+      2> /dev/null || { echo "FAIL mem $n: the ideal bench stopped"; return 1; }
+    if cmp -s "$c.dump" "$c.ideal.dump"; then echo "ok   mem $n: as with an ideal memory | $(tail -1 "$c.log" | sed 's/^tb_gba: //')"
+    else echo "FAIL mem $n: the dump differs from the ideal memory's ($(cmp "$c.dump" "$c.ideal.dump" | head -1))"; return 1; fi
+  }
+  for p in romwalk ewrun; do
+    python3 -I "$HERE/mem/make_mem.py" "$p" "$CACHE/gba-tests/arm/arm.gba" "$CACHE/$p.gba" || exit 2
+    same "$p" "$CACHE/$p.gba" 330 none || bad=1
+    python3 -I "$HERE/mem/check_mem.py" "$p" "$CACHE/mem_$p.ppm" || bad=1
+  done
+  for p in arm/arm thumb/thumb memory/memory; do
+    same "$p" "$CACHE/gba-tests/$p.gba" 400 none || bad=1
+  done
+  "$CACHE/obj_stale/Vsim_gba" --bios "$GBA_BIOS" --rom "$CACHE/ewrun.gba" --frames 330 --out "$CACHE/mem_stale.ppm" \
+    --dump "$CACHE/mem_stale.dump" 2> /dev/null || true
+  if cmp -s "$CACHE/mem_stale.dump" "$CACHE/mem_ewrun.ideal.dump"; then echo "FAIL mem (control): a stale cache line left the dump as it was"; bad=1
+  else echo "ok   mem (control): a stale cache line changes the dump"; fi
+fi
+if [ "$what" = all ] || [ "$what" = pic ]; then
+  # G7: the picture programs (pic/, obj/) drawn, hashed against the board's references (pic/pic.expect), a contact sheet for the eye;
+  # the .gba files stay in .cache/pic/ for the board (a stick in the C64U)
+  mkdir -p "$CACHE/pic"
+  items=()
+  for p in mode0 mode1 mode2 mode3 mode4 mode5 window alpha bright dark obj; do
+    if [ "$p" = obj ]; then python3 -I "$HERE/obj/make_obj.py" "$CACHE/gba-tests/arm/arm.gba" "$CACHE/pic/obj.gba" || exit 2
+    else python3 -I "$HERE/pic/make_pic.py" "$p" "$CACHE/gba-tests/arm/arm.gba" "$CACHE/pic/$p.gba" || exit 2; fi
+    "$obj/Vsim_gba" --bios "$GBA_BIOS" --rom "$CACHE/pic/$p.gba" --frames 300 --out "$CACHE/pic/$p.ppm" 2> "$CACHE/pic/$p.log" \
+      || { echo "FAIL pic $p: the bench stopped"; bad=1; continue; }
+    items+=("$p=$CACHE/pic/$p.ppm")
+  done
+  python3 -I "$HERE/pic/check_pic.py" "$HERE/pic/pic.expect" "$CACHE/pic/sheet.png" "${items[@]}" || bad=1
 fi
 if [ "$what" = all ] || [ "$what" = sound ]; then
   python3 -I "$HERE/sound/make_sound.py" "$CACHE/gba-tests/arm/arm.gba" "$CACHE/sound.gba" || exit 2

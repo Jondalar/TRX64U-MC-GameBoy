@@ -3,7 +3,25 @@
 // (rtl/gamebub_gba.sv), its BIOS RAM (rtl/gba_bios.v), the outside memories through rtl/gba_mem.v against tb_gba.cpp's DDR2 model
 // (port c_*), the picture through rtl/gba_video.v and blocks/ddt/ddt_pixw.v into frame buffers in that model (port e_*), the buttons
 // through rtl/gba_pad.v, the sound from the machine's filter chain. Written for this core.
+// With IDEAL defined (G4, spec docs/specs/gba.md): no gba_mem; tb_gba.cpp answers every ROM, EWRAM and save access from its DDR2 array
+// in the clock it is asked (the i_* ports), with a cache hit's timing: ROM data in the next clock, EWRAM and save done two clocks after
+// the request shows. The c_ port stays idle.
 module sim_gba (
+`ifdef IDEAL
+    output reg  [23:0] i_rom_q = 24'd0,  // the ROM halfword asked in the clock before
+    input  wire [15:0] i_rom_data,
+    output reg         i_es = 1'b0,      // an EWRAM access in its second clock: tb_gba.cpp writes it or gives i_ew_rdata before the edge
+    output reg  [16:0] i_ea = 17'd0,
+    output reg         i_ewe = 1'b0,
+    output reg  [15:0] i_ewd = 16'd0,
+    output reg  [1:0]  i_est = 2'd0,
+    input  wire [15:0] i_ew_rdata,
+    output reg         i_bs = 1'b0,      // a save access in its second clock, likewise
+    output reg  [16:0] i_ba = 17'd0,
+    output reg         i_bwe = 1'b0,
+    output reg  [7:0]  i_bwd = 8'd0,
+    input  wire [7:0]  i_bk_rdata,
+`endif
     input  wire        clock,
     input  wire        reset,
     input  wire        run,
@@ -101,6 +119,30 @@ module sim_gba (
     reg bk_en_q = 1'b0;
     always @(posedge clock) bk_en_q <= bk_en;
     assign bk_write = bk_en && !bk_en_q && bk_we;
+`ifdef IDEAL
+    reg        ew_done_r = 1'b0, bk_done_r = 1'b0;
+    reg [15:0] ew_rdata_r = 16'd0;
+    reg [7:0]  bk_rdata_r = 8'hFF;
+    assign rom_ready = 1'b1;
+    assign rom_data = i_rom_data;
+    assign ew_done = ew_done_r; assign ew_rdata = ew_rdata_r;
+    assign bk_done = bk_done_r; assign bk_rdata = bk_rdata_r;
+    always @(posedge clock) begin
+        if (rom_en) i_rom_q <= rom_addr;
+        ew_done_r <= 1'b0; bk_done_r <= 1'b0;
+        if (m_rst) begin i_es <= 1'b0; i_bs <= 1'b0; end
+        else begin
+            if (!i_es) begin
+                if (ew_en && !ew_done_r) begin i_ea <= ew_addr; i_ewe <= ew_we; i_ewd <= ew_wdata; i_est <= ew_strb; i_es <= 1'b1; end
+            end else begin ew_done_r <= 1'b1; if (!i_ewe) ew_rdata_r <= i_ew_rdata; i_es <= 1'b0; end
+            if (!i_bs) begin
+                if (bk_en && !bk_done_r) begin i_ba <= bk_addr; i_bwe <= bk_we; i_bwd <= bk_wdata; i_bs <= 1'b1; end
+            end else begin bk_done_r <= 1'b1; if (!i_bwe) bk_rdata_r <= i_bk_rdata; i_bs <= 1'b0; end
+        end
+    end
+    assign c_addr = 27'd0; assign c_cmd = 3'd0; assign c_en = 1'b0; assign c_wdf_data = 128'd0; assign c_wdf_mask = 16'hFFFF;
+    assign c_wdf_wren = 1'b0; assign cache_busy = 1'b0; assign rom_misses = 32'd0; assign ew_misses = 32'd0;
+`else
     gba_mem mem (
         .clk(clock), .mrst(m_rst),
         .rom_en(rom_en), .rom_addr(rom_addr), .rom_ready(rom_ready), .rom_data(rom_data), .rom_last(rom_last),
@@ -111,6 +153,7 @@ module sim_gba (
         .c_addr(c_addr), .c_cmd(c_cmd), .c_en(c_en), .c_rdy(c_rdy), .c_wdf_data(c_wdf_data), .c_wdf_mask(c_wdf_mask),
         .c_wdf_wren(c_wdf_wren), .c_wdf_rdy(c_rdy), .c_rd_data(c_rd_data), .c_rd_valid(c_rd_valid)
     );
+`endif
     wire        v_dotst, v_hb, v_vb;
     wire [15:0] v_rgb;
     gba_video video (

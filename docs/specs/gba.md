@@ -1,8 +1,8 @@
 # Spec: Game Boy Advance core (`cores/gba/`)
 
-**Status:** built, not yet routed (2026-12-11): `chisel/src/trx/TrxGba.scala` around Game Bub's machine, `rtl/gamebub_gba.sv` generated,
+**Status:** built and routed (2026-12-11, pre-release `gba-fa4da3d5`): `chisel/src/trx/TrxGba.scala` around Game Bub's machine, `rtl/gamebub_gba.sv` generated,
 `layer2_gba.v` with `rtl/gba_*.v`, the app `app/lib/gba.cc` (clock arithmetic in `app/lib/gba_clock.h`), the bench `sim/run.sh`. Open:
-G1 (Vivado's numbers; the first run did not place, see section 1), G3, G4 (cache against an ideal memory), G7, the board (G11).
+the board (G11) and with it G7's references.
 **Replaces:** TRX64U MultiCore T183 (`docs/specs/T183-gba-core.md` there, PROPOSED). T183's verdict stands as the risk of this core: the
 machine is expected at or over what fits beside the host (T183: MiSTer GBA estimated 18,500-20,000 LUT, kewalker/gba-core about 20,800
 yosys LUT, against about 17,000 LUT that core and glue have ever had in a routed flat build). Only Vivado decides it: step G1 below.
@@ -66,7 +66,12 @@ each). Proof: a sprite program (`sim/obj/make_obj.py`: 34 sprites, every size, f
 each other, semi-transparent, object window, mosaic, affine and double size, cut at three edges) draws the same picture with the
 old and the new Verilog; the new one with the valid bit ignored draws another. And the host without its C64 video path
 (`NO_C64VIDEO`, as MultiCore's NES, SNES and A1200 builds: no VIC scaler, no C64 freeze text; the menu overlay stays). Expected
-about 25,000 LUT (77 %). The next run's numbers decide G1.
+about 25,000 LUT (77 %).
+
+**Vivado, third run (2026-12-11, commit fa4da3d, entry `bit-gba-c5f1f31fc5304a26`): routed, WNS +0.239 ns, WHS +0.021 ns.**
+27,366 LUT of 32,600 (83.9 %: 26,407 logic, 959 memory), 26,401 flip-flops (40.5 %), block RAM 67.5 of 75 tiles (90 %), 64 of 120
+DSP. The pipeline is green to the pre-release `gba-fa4da3d5` (`gba.cor`). G1 and G3 are met; the LUT share is above the 80 % past
+which, by the MultiCore builds' experience, a change can tip routing.
 
 Bench (`sim/run.sh`, the user's BIOS by `GBA_BIOS`, D7): jsmolka/gba-tests (MIT) on the board's path (`gba_mem` against a DDR2 model,
 `gba_video`, `ddt_pixw`), the result line read from the frame buffer (`check_text.py`); `tests.expect` holds what each program gives.
@@ -101,8 +106,21 @@ time, so no header bytes are in the repository) start after the BIOS's intro (ab
 - G10 clock, the app's half (`rtc/clock_test.cpp`, `rtc/check_clock.py`): `gba_clock.h` against Python's datetime, 687 cases (dates
   2000-2099 with leap days, month and year ends, weekday offsets, the round trip, the clock at load: saved plus the time off, saved
   when there is no wall clock, the wall clock when nothing is saved); the control that expects a saved clock unchanged fails.
-Not yet on the bench: G7 (picture modes against references from the board),
-G9's save reload for SRAM and Flash (the same uncached save path as the EEPROM's, not run on its own).
+- G4 caches (`run.sh mem`, `mem/make_mem.py`, `mem/check_mem.py`): the bench built a second time with an ideal memory in place of
+  `gba_mem` (`sim_gba.v` `IDEAL`: ROM data the next clock, EWRAM and save two clocks after the request, never held). Five programs leave
+  the same dump (EWRAM 256 KiB, the save memory, the picture) both ways: romwalk (a 2 MiB image: its upper MiB summed in order, 6,000
+  halfwords at a stride of 0x2002 that conflicts in the cache, two reads past the image's end, 32 KiB by DMA 3 into EWRAM and summed
+  there), ewrun (a routine copied to EWRAM that runs there, 12,000 rounds of halfword, byte and word stores read back over 128 KiB),
+  and jsmolka's arm, thumb and memory. romwalk's and ewrun's results also equal the values the script computes. Held shares: romwalk
+  0.22 %, ewrun 0.64 %, jsmolka's under 0.01 %. Control: the caches built with a write hit that leaves the line stale
+  (`GBA_MEM_STALE_TEST`) change ewrun's dump. Only these memories sit behind the caches; IWRAM, VRAM, palette and OAM are block RAM in
+  the machine, so the row's IWRAM/VRAM dump is the picture here.
+- G7 pictures (`run.sh pic`, `pic/make_pic.py`, `obj/make_obj.py`, `pic/check_pic.py`): eleven still pictures (modes 0-5 with text and
+  affine backgrounds, both bitmap pages, windows 0/1 and outside, alpha, brighten, darken, and the 34 sprites) are drawn and hashed;
+  every picture must have colours and hash otherwise with red and blue swapped (the control). The references are the board's:
+  `pic/pic.expect` gets a picture's hash once the board shows the same picture (G11); until then the bench reports "no board
+  reference yet", writes a contact sheet (`.cache/pic/sheet.png`) and leaves the programs in `.cache/pic/*.gba` for the stick.
+Not yet on the bench: G9's save reload for SRAM and Flash (the same uncached save path as the EEPROM's, not run on its own).
 
 ## 2. Decisions (Alex, 2026-12-10)
 
@@ -136,7 +154,7 @@ G9's save reload for SRAM and Flash (the same uncached save path as the EEPROM's
 | G1 | P2 | Vivado synth-only of the clean machine for the XC7A50T reports its LUT, FF, tiles and DSP; with the host's measured share it says go or no-go, decided with Alex | the same run with a known-large part left in must report more |
 | G2 | P1 | as `gameboy` S1 | as there |
 | G3 | P3 | the core routes, WNS >= 0, numbers from `utilization.rpt` | red when over |
-| G4 | P4 | our ARM/Thumb programs plus a ROM-walking and an EWRAM-running one give the same IWRAM/VRAM/palette dumps through the DDR2 model as with an ideal memory; the held share of clocks is reported (D5) | a stale cache line changes a dump |
+| G4 | P4 | our ARM/Thumb programs plus a ROM-walking and an EWRAM-running one give the same EWRAM, save and picture dumps through the DDR2 model as with an ideal memory; the held share of clocks is reported (D5) | a stale cache line changes a dump |
 | G5 | P5 | our ARM and Thumb test programs (data processing with all flag cases, shifts, multiplies, LDM/STM, SWP, BX, exceptions, banked registers) store their pass signature | one opcode patched to a wrong condition fails |
 | G6 | P5 | BIOS calls (Div, Sqrt, ArcTan2, CpuSet, CpuFastSet, LZ77/Huffman/RL, BitUnPack, affine sets, Halt, VBlankIntrWait) against values computed by the bench script; local only (D7) | one expected value changed fails |
 | G7 | P6 | test programs for modes 0-5, affine sprites, windows, blending hash the frame buffer against the reference checked on the board | red and blue swapped changes the hash |

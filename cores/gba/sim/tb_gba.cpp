@@ -3,7 +3,7 @@
 // run for a number of frames, the picture read back from the frame buffer as the host would read it. Written for this core.
 //
 //   tb_gba --bios FILE --rom FILE [--frames N] [--out FILE.ppm] [--save sram|flash64|flash128|eeprom|eeprom512] [--save-in FILE]
-//          [--save-out FILE] [--rtc] [--stats] [--audio FILE] [--pad-test [--pad-swap]] [--rtc-set B0,..,B7 [--rtc-test]]
+//          [--save-out FILE] [--rtc] [--stats] [--audio FILE] [--pad-test [--pad-swap]] [--rtc-set B0,..,B7 [--rtc-test]] [--dump FILE]
 //
 // The DDR2 as rtl/gba_mem.v and layer2_gba.v lay it out (MultiCore's layout for a large SDK core): EWRAM at 0x01000000, the save memory at
 // 0x01040000, the four frame buffers from 0x01C00000 (1 MiB apart, rows of 352 pixels), the image at 0x02000000. Reads come back 22..52
@@ -15,6 +15,9 @@
 // the core's clock port when the machine starts, as the app writes them. --rtc-test (with rtc/make_rtc.py's program, which shows the
 // clock as read through the GPIO port as pixels 0-6 of line 0) prints after --frames frames the clock written, the machine clocks since,
 // the clock as the core's port reads it and as the program read it; rtc/check_rtc.py judges them.
+// --dump (G4): after the frames (and the picture, with --out) and a pause for the cache's writes, EWRAM (256 KiB), the save memory
+// (128 KiB) and the last picture (240 x 160 RGB) into one file. Built with IDEAL (sim_gba.v), the bench answers the machine's ROM,
+// EWRAM and save accesses itself, from the same DDR2 array, in the clock they are asked: the ideal memory G4 compares against.
 // Exit 0 when the frames ran and the picture (with --out) was written or every pad case passed, 1 on a failed case, 2 on a usage or
 // file error.
 #include <algorithm>
@@ -39,6 +42,7 @@ static std::vector<uint8_t> load(const char* path) {
 
 int main(int argc, char** argv) {
     const char *bios_path = nullptr, *rom_path = nullptr, *out = nullptr, *save_in = nullptr, *save_out = nullptr, *audio_path = nullptr;
+    const char* dump = nullptr;
     int frames = 300;
     bool rtc = false, stats = false, pad_test = false, pad_swap = false, rtc_test = false, rtc_set = false;
     uint8_t rtc_bytes[8] = {0};
@@ -54,6 +58,7 @@ int main(int argc, char** argv) {
         else if (a == "--save-in") save_in = next();
         else if (a == "--save-out") save_out = next();
         else if (a == "--audio") audio_path = next();
+        else if (a == "--dump") dump = next();
         else if (a == "--rtc") rtc = true;
         else if (a == "--stats") stats = true;
         else if (a == "--pad-test") pad_test = true;
@@ -97,7 +102,6 @@ int main(int argc, char** argv) {
         std::vector<uint8_t> s = load(save_in);
         memcpy(&ddr[save_off], s.data(), s.size() < save_bytes ? s.size() : save_bytes);
     }
-    (void)ew_off;
 
     t->run = 0; t->reset = 1; t->has_rtc = rtc; t->bk_type = bk_type; t->bk_size = bk_size; t->bk_auto = bk_auto;
     t->rom_last = (uint32_t)rom.size() - 1;
@@ -153,15 +157,43 @@ int main(int argc, char** argv) {
     // both clocks: the machine's 16.777 MHz and ui_clk's 75 MHz, in picoseconds
     const uint64_t m_half = 29802, ui_half = 6667;
     uint64_t t_m = 0, t_ui = 0;
+#ifdef IDEAL
+    // the ideal memories: before the machine's edge, an EWRAM or save access in its second clock is written or read; after it, the ROM
+    // halfword asked in the clock before (past the image: its address's low 16 bits, as gba_mem reads it)
+    const uint32_t rom_last = (uint32_t)rom.size() - 1;
+    auto ideal_pre_edge = [&]() {
+        t->eval();
+        if (t->i_es) {
+            uint32_t o = ew_off + 2 * t->i_ea;
+            if (t->i_ewe) {
+                if (t->i_est & 1) ddr[o] = t->i_ewd & 0xFF;
+                if (t->i_est & 2) ddr[o + 1] = t->i_ewd >> 8;
+            } else t->i_ew_rdata = ddr[o] | ddr[o + 1] << 8;
+        }
+        if (t->i_bs) {
+            uint32_t o = save_off + t->i_ba;
+            if (t->i_bwe) ddr[o] = t->i_bwd; else t->i_bk_rdata = ddr[o];
+        }
+    };
+    auto ideal_post_edge = [&]() {
+        uint32_t q = t->i_rom_q;
+        t->i_rom_data = 2 * q > rom_last ? q & 0xFFFF : ddr[rom_off + 2 * q] | ddr[rom_off + 2 * q + 1] << 8;
+        t->eval();
+    };
+#else
+    auto ideal_pre_edge = []() {};
+    auto ideal_post_edge = []() {};
+#endif
     auto tick = [&]() {
         for (;;) {
             uint64_t tn = t_m < t_ui ? t_m : t_ui;
             bool m_rise = t_m == tn && !t->clock, ui_rise = t_ui == tn && !t->ui_clk;
             if (ui_rise) ddr_pre_edge();
+            if (m_rise) ideal_pre_edge();
             if (t_ui == tn) { t->ui_clk = !t->ui_clk; t_ui += ui_half; if (t->ui_clk) ui_cycle++; }
             if (t_m == tn) { t->clock = !t->clock; t_m += m_half; }
             t->eval();
-            if (m_rise) { cycle++; return; }
+            if (m_rise) { ideal_post_edge(); cycle++; return; }
         }
     };
     for (int i = 0; i < 4; i++) tick();
@@ -286,10 +318,20 @@ int main(int argc, char** argv) {
         fclose(audio);
         fprintf(stderr, "tb_gba: audio %llu samples in %llu clocks\n", (unsigned long long)au_samples, (unsigned long long)cycle);
     }
-    if (save_out && save_bytes) {
-        // the save memory as the app's writer reads it: through the cache's write-back, so let the machine idle a while first
+    if ((save_out && save_bytes) || dump) {
+        // the save memory as the app's writer reads it, EWRAM as the DDR2 holds it: after the cache's writes, so idle a while first
         t->run = 0;
         for (int i = 0; i < 20000; i++) tick();
+    }
+    if (dump) {
+        FILE* f = fopen(dump, "wb");
+        if (!f) { fprintf(stderr, "tb_gba: cannot write %s\n", dump); return 2; }
+        fwrite(&ddr[ew_off], 1, 0x40000, f);
+        fwrite(&ddr[save_off], 1, 0x20000, f);
+        fwrite(frame.data(), 1, frame.size(), f);
+        fclose(f);
+    }
+    if (save_out && save_bytes) {
         FILE* f = fopen(save_out, "wb");
         if (!f) { fprintf(stderr, "tb_gba: cannot write %s\n", save_out); return 2; }
         fwrite(&ddr[save_off], 1, save_bytes, f);

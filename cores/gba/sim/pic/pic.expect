@@ -1,0 +1,2 @@
+# G7 (spec docs/specs/gba.md): the hashes (check_pic.py) of the pictures that were compared with the board and found the same,
+# one line "name hash". Empty until the board test (G11): run.sh pic prints the hashes, the sheet shows the pictures.
