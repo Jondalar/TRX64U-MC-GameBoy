@@ -14,7 +14,7 @@ One line per item; details in the specs and the history below.
 | 5 | `gba`: fit gate G1 | done 2026-12-11: routed at 83.9 % LUT, Alex: go |
 | 6 | `gba`: the rest per spec | built ahead of G1 (2026-12-11, Alex: "bis zum fertigen gba"): machine, memories, app, bench (G5 via jsmolka, G6, G8, G9 buttons, save memory and EEPROM reload, G10 pass); G1/G3 (routed, WNS +0.239 ns, 83.9 % LUT, pre-release gba-fa4da3d5); G4 bench green; G7 bench drawn, references from the board open; G11 open |
 | 7 | `gba` board: Reset and Restart Core do nothing: the host calls the app's `init` / `release` hooks, which are empty (`gba.cc`; the same in CoreExample's `example.cc`; `gameboy`'s `init` reloads the cartridge, untested) | open, Alex 2026-12-11 |
-| 8 | `gba` board: the save memory is never written (Minish Cap: "File 1 corrupted" at start, "Datei konnte nicht erstellt werden"; DDR2 save area all 0xFF, no `.sav`); the EEPROM bench passes | open, 2026-12-11 |
+| 8 | `gba` board: Minish Cap could not save: the image is patched to SRAM but keeps its `EEPROM_V124` string, so the app set EEPROM and the SRAM window stayed empty (bus trace in the bench). The core now turns EEPROM / no save into SRAM at the game's first SRAM access (`TrxGba` saveDetect, as mGBA) | built 2026-12-11, bench; board open |
 | 9 | Both cores: the window readable over JTAG (`trxdbg.sh trx <off>`, `rtl/trx_jrd.v`; Alex's wish, audit A31), off with `features` without "jtag" | built 2026-12-11, l2 bench; board open |
 | 10 | Both cores: the cache clear's busy read 0 right after the CACHE write (it crosses two clocks; the app could start on a half-cleared cache); `{gb,gba}_regs.v` hold it from the write | fixed 2026-12-11, l2 bench (control `flush`) |
 
@@ -74,3 +74,8 @@ not a fork: an owner cannot fork his own repository).
 - 2026-12-11: the window readable over JTAG in both cores (`rtl/trx_jrd.v`, row 9); the l2 bench models the host's register stages on
   the window and found the cache clear race (row 10, fixed). TRX64U-FW (TRX64-Ultimate `cart_fill.v`) checked our save write against
   theirs: 16-bit `c_addr` units, byte mask, data with `c_en`, one accept; `gba_mem.v` matches all four. Audit A34-A36.
+- 2026-12-11: row 8's cause: the board's registers over JTAG (CTRL 0x69 EEPROM, `rom_last` right, no save write, the save area
+  0xFF) and the bench with the same image to "File 1 corrupted": 600 accesses to the SRAM window 0x0E00xxxx, none to the EEPROM's.
+  The image is SRAM-patched with its EEPROM string kept. Ruled out by controls: the EEPROM path (IWRAM and EWRAM buffers), the trimmed
+  image (padded to 16 MiB fails the same). Fix: the save type from the game's first access (`TrxGba.scala`, CTRL b7, SAVE_FOUND 0x101);
+  Game Bub's table and the Classic NES Series (code F...) stay fixed, as mGBA's overrides.

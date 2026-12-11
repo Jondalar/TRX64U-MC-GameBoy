@@ -223,6 +223,15 @@ size = 0x40
     name = "save_type"
     shift = 5
     bits = 2
+    [[block.property.field]]
+    name = "save_detect"
+    shift = 7
+    bits = 1
+  [[block.property]]
+  name = "save_found"
+  offset = 0x01
+  width = 8
+  dir = "r"
   [[block.property]]
   name = "pad"
   offset = 0x02

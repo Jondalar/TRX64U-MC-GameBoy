@@ -1,6 +1,7 @@
 # The programs of jsmolka/gba-tests that report their result as text (run.sh), the frames to run (the BIOS's boot animation takes about
 # 180), the save type the cartridge emulation is set to (as the app's string scan finds it) and the result the core gives today.
-# A line that changes is a regression or an improvement, never silent.
+# A line that changes is a regression or an improvement, never silent. "+detect" turns the app's save detection on (TrxGba saveDetect):
+# an SRAM program on a cartridge set to EEPROM (an image patched to SRAM that kept its EEPROM string) passes with it and fails without.
 arm/arm       400  none     pass
 thumb/thumb   400  none     pass
 memory/memory 400  none     pass
@@ -9,3 +10,6 @@ save/none     400  none     pass
 save/sram     400  sram     pass
 save/flash64  400  flash64  pass
 save/flash128 400  flash128 pass
+save/sram     400  eeprom+detect   pass
+save/sram     400  eeprom          fail
+save/flash64  400  flash64+detect  pass

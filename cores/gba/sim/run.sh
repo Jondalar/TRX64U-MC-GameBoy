@@ -63,11 +63,12 @@ if [ "$what" != l2 ] && { [ ! -x "$obj/Vsim_gba" ] || [ -n "$(find "$HERE/sim_gb
     -CFLAGS -O2 -j "$JOBS" > "$obj.log" 2>&1 || { tail -20 "$obj.log"; echo "run.sh: the bench does not build"; exit 2; }
 fi
 
-# one program: run.sh's line of tests.expect is "<program> <frames> <save type> <expected: pass|fail>"
+# one program: run.sh's line of tests.expect is "<program> <frames> <save type>[+detect] <expected: pass|fail>"
 one() {
-  local name="$1" frames="$2" save="$3" want="$4" got out
+  local name="$1" frames="$2" save="${3%+detect}" want="$4" got out det=
+  [ "$save" = "$3" ] || det=--save-detect
   out="$CACHE/$(echo "$name" | tr / _)"
-  "$obj/Vsim_gba" --bios "$GBA_BIOS" --rom "$CACHE/gba-tests/$name.gba" --frames "$frames" --save "$save" --out "$out.ppm" --stats \
+  "$obj/Vsim_gba" --bios "$GBA_BIOS" --rom "$CACHE/gba-tests/$name.gba" --frames "$frames" --save "$save" $det --out "$out.ppm" --stats \
     2> "$out.log" || { echo "FAIL $name: the bench stopped ($(tail -1 "$out.log"))"; return 1; }
   if text="$(python3 -I "$HERE/check_text.py" "$out.ppm" "$CACHE/gba-tests/lib/glyphs.asm")"; then got=pass; else got=fail; fi
   if [ "$got" = "$want" ]; then echo "ok   $name: $text | $(tail -1 "$out.log" | sed 's/^tb_gba: //')"; return 0; fi
@@ -94,14 +95,18 @@ pixel0() {   # pixel0 PPM: the pixel at (0, 0) as the program wrote it (10 bits:
 if [ "$what" = all ] || [ "$what" = eeprom ]; then
   python3 -I "$HERE/save/make_eeprom.py" "$CACHE/gba-tests/arm/arm.gba" "$CACHE/eeprom_w.gba" "$CACHE/eeprom_r.gba" || exit 2
   rm -f "$CACHE/eeprom.sav"
-  "$obj/Vsim_gba" --bios "$GBA_BIOS" --rom "$CACHE/eeprom_w.gba" --save eeprom --frames 290 --save-out "$CACHE/eeprom.sav" \
-    --out "$CACHE/eeprom_w.ppm" > /dev/null 2>&1
-  "$obj/Vsim_gba" --bios "$GBA_BIOS" --rom "$CACHE/eeprom_r.gba" --save eeprom --frames 290 --save-in "$CACHE/eeprom.sav" \
+  # with the app's save detection on: the BIOS and an EEPROM game never select the SRAM window, the first EEPROM write locks the type
+  "$obj/Vsim_gba" --bios "$GBA_BIOS" --rom "$CACHE/eeprom_w.gba" --save eeprom --save-detect --frames 290 --save-out "$CACHE/eeprom.sav" \
+    --out "$CACHE/eeprom_w.ppm" --stats > "$CACHE/eeprom_w.log" 2>&1
+  "$obj/Vsim_gba" --bios "$GBA_BIOS" --rom "$CACHE/eeprom_r.gba" --save eeprom --save-detect --frames 290 --save-in "$CACHE/eeprom.sav" \
     --out "$CACHE/eeprom_r.ppm" > /dev/null 2>&1
   "$obj/Vsim_gba" --bios "$GBA_BIOS" --rom "$CACHE/eeprom_r.gba" --save eeprom --frames 290 --out "$CACHE/eeprom_c.ppm" > /dev/null 2>&1
   w=$(pixel0 "$CACHE/eeprom_w.ppm"); r=$(pixel0 "$CACHE/eeprom_r.ppm"); c=$(pixel0 "$CACHE/eeprom_c.ppm")
   [ "$w" = 111 ] && [ "$r" = 155 ] && echo "ok   eeprom: written, kept, read back on a fresh machine" \
     || { echo "FAIL eeprom: write $w (want 111), read $r (want 155)"; bad=1; }
+  st=$(sed -n 's/.*save type 0x\(..\).*/\1/p' "$CACHE/eeprom_w.log")
+  [ "$st" = 6C ] && echo "ok   eeprom: its first write locked the EEPROM (save type 0x$st)" \
+    || { echo "FAIL eeprom: save type 0x$st (want 6C: EEPROM 8 KiB, size found, locked by the game's write)"; bad=1; }
   [ "$c" = 0AA ] && echo "ok   eeprom (control): without the save the reader fails" || { echo "FAIL eeprom (control): read $c (want 0AA)"; bad=1; }
   python3 -I "$HERE/save/check_eeprom.py" "$CACHE/eeprom.sav" || bad=1
 fi

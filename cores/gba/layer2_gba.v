@@ -304,7 +304,8 @@ module layer2_gba (
     );
     assign cw_rdata = ddt_rdata | g_rdata;
     assign cw_ack = ddt_ack & ~j_ack;
-    wire        g_has_rtc, g_has_gpio, g_bk_auto, g_bk_size, g_flush_tgl, g_bios_we, g_rtc_sel, g_rtc_we_tgl;
+    wire        g_has_rtc, g_has_gpio, g_bk_auto, g_bk_size, g_bk_detect, g_flush_tgl, g_bios_we, g_rtc_sel, g_rtc_we_tgl;
+    wire [7:0]  save_found;
     wire [1:0]  g_bk_type;
     wire [9:0]  g_pad;
     wire [24:0] g_rom_last;
@@ -317,7 +318,7 @@ module layer2_gba (
     gba_regs gregs (
         .clk(cpu_clk), .we(cw_we), .re(reg_re), .addr(reg_addr), .wdata(cw_wdata), .rdata(g_rdata),
         .run(g_run), .has_rtc(g_has_rtc), .has_gpio(g_has_gpio), .bk_auto(g_bk_auto), .bk_size(g_bk_size), .bk_type(g_bk_type),
-        .pad(g_pad), .rom_last(g_rom_last), .flush_tgl(g_flush_tgl), .cache_busy(cache_busy),
+        .bk_detect(g_bk_detect), .save_found(save_found), .pad(g_pad), .rom_last(g_rom_last), .flush_tgl(g_flush_tgl), .cache_busy(cache_busy),
         .rom_misses(rom_misses), .ew_misses(ew_misses), .stalls(stalls), .save_writes(save_writes), .frames(frames),
         .bios_we(g_bios_we), .bios_addr(g_bios_addr), .bios_data(g_bios_data),
         .rtc_rd(rtc_rd), .rtc_wr(g_rtc_wr), .rtc_sel(g_rtc_sel), .rtc_we_tgl(g_rtc_we_tgl)
@@ -368,7 +369,7 @@ module layer2_gba (
         .io_cartConfig_hasGyro(1'b0), .io_cartConfig_hasAccel(1'b0), .io_cartConfig_hasRtc(g_has_rtc), .io_cartConfig_hasRumble(1'b0),
         .io_cartConfig_hasGpio(g_has_gpio), .io_cartConfig_backupAutodetect(g_bk_auto), .io_cartConfig_backupSize(g_bk_size),
         .io_cartConfig_backupType(g_bk_type), .io_cartConfig_enabled(1'b1),
-        .io_romSize(g_rom_last),
+        .io_romSize(g_rom_last), .io_saveDetect(g_bk_detect), .io_saveFound(save_found),
         .io_keypad_l(k_l), .io_keypad_r(k_r), .io_keypad_down(k_down), .io_keypad_up(k_up), .io_keypad_left(k_left),
         .io_keypad_right(k_right), .io_keypad_start(k_start), .io_keypad_select(k_sel), .io_keypad_b(k_b), .io_keypad_a(k_a),
         .io_ppu_pixel(px), .io_ppu_valid(px_valid), .io_ppu_hblank(ppu_hb), .io_ppu_vblank(ppu_vb),

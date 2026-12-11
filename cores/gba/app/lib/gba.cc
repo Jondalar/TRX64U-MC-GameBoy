@@ -83,6 +83,7 @@ const GameEntry GAME_DB[] = {
 
 struct Cart {
     bool loaded, rtc;
+    bool detect;                                        // the core may turn an EEPROM or no save into SRAM (gba_regs CTRL b7)
     SaveType save;
     uint32_t rom_size, save_size;
     char name[96];                                      // the file name without its folder
@@ -252,9 +253,17 @@ int op_load(CoreCtx *, const OpArgs &a, OpOut &o)
     }
     g_api->fs->close(f);
     c.save = found;
+    // the save type from the strings is a guess the game may correct (an image patched to SRAM keeps its EEPROM string): the core
+    // takes SRAM at the game's first SRAM access unless it wrote the EEPROM first. Fixed, as mGBA's overrides (src/gba/overrides.c):
+    // the table's games, and the Classic NES Series (code F...), which are EEPROM and must not find SRAM
+    c.detect = code[0] != 'F';
     for (auto &e : GAME_DB)
-        if (e.code[0] == code[0] && e.code[1] == code[1] && e.code[2] == code[2] && e.code[3] == code[3]) { c.save = e.save; c.rtc = e.rtc; break; }
+        if (e.code[0] == code[0] && e.code[1] == code[1] && e.code[2] == code[2] && e.code[3] == code[3]) {
+            c.save = e.save; c.rtc = e.rtc; c.detect = false; break;
+        }
     c.save_size = SAVE_SIZES[c.save];
+    const bool may_sram = c.detect && (c.save == S_EEPROM || c.save == S_EEPROM512 || c.save == S_NONE);
+    const uint32_t load_size = may_sram && c.save_size < SAVE_SIZES[S_SRAM] ? SAVE_SIZES[S_SRAM] : c.save_size;
 
     // the name, and the save file beside the core: saves/<name>.sav
     const char *base = path;
@@ -263,7 +272,7 @@ int op_load(CoreCtx *, const OpArgs &a, OpOut &o)
     str_add(c.name, sizeof c.name, &p, base);
     c.save_path[0] = 0;
     char dir[200];
-    if ((c.save_size || c.rtc) && g_api->ctx && g_api->ctx->core_folder("saves", dir, sizeof dir)) {
+    if (load_size && g_api->ctx && g_api->ctx->core_folder("saves", dir, sizeof dir)) {
         int q = 0;
         str_add(c.save_path, sizeof c.save_path, &q, dir);
         str_add(c.save_path, sizeof c.save_path, &q, "/");
@@ -273,9 +282,10 @@ int op_load(CoreCtx *, const OpArgs &a, OpOut &o)
         str_add(c.save_path, sizeof c.save_path, &q, ".sav");
     }
 
-    // the save memory: the save file, else 0xFF (erased Flash); the clock from the save's tail, advanced by the time the C64U was off
-    for (uint32_t off = 0; off < c.save_size; off += sizeof g_buf) {
-        const uint32_t n = c.save_size - off < sizeof g_buf ? c.save_size - off : (uint32_t)sizeof g_buf;
+    // the save memory: the save file, else 0xFF (erased Flash); the clock from the save's tail, advanced by the time the C64U was off.
+    // A save the game may turn into SRAM is read as far as the SRAM's size, so a save from that SRAM is in place when it does.
+    for (uint32_t off = 0; off < load_size; off += sizeof g_buf) {
+        const uint32_t n = load_size - off < sizeof g_buf ? load_size - off : (uint32_t)sizeof g_buf;
         for (uint32_t i = 0; i < n; i++) g_buf[i] = 0xFF;
         g_api->io->ddr_write(SAVE_OFF + off, g_buf, n);
     }
@@ -285,8 +295,8 @@ int op_load(CoreCtx *, const OpArgs &a, OpOut &o)
     SvcFile *s = c.save_path[0] ? g_api->fs->open(c.save_path, false) : nullptr;
     if (s) {
         const uint64_t ss = g_api->fs->fsize(s);
-        for (uint32_t off = 0; off < c.save_size && off < ss; off += sizeof g_buf) {
-            uint32_t n = c.save_size - off < sizeof g_buf ? c.save_size - off : (uint32_t)sizeof g_buf;
+        for (uint32_t off = 0; off < load_size && off < ss; off += sizeof g_buf) {
+            uint32_t n = load_size - off < sizeof g_buf ? load_size - off : (uint32_t)sizeof g_buf;
             if (ss - off < n) n = (uint32_t)(ss - off);
             if (g_api->fs->read(s, off, g_buf, n)) g_api->io->ddr_write(SAVE_OFF + off, g_buf, n);
         }
@@ -312,7 +322,7 @@ int op_load(CoreCtx *, const OpArgs &a, OpOut &o)
 
     // the machine's configuration, an empty cache, the clock, then run
     wr32(DRV_gba_rom_last_ADDR, c.rom_size - 1);
-    const uint8_t cfg = (uint8_t)((c.rtc ? 6 : 0) | save_bits(c.save));          // b1 clock, b2 its GPIO port
+    const uint8_t cfg = (uint8_t)((c.rtc ? 6 : 0) | save_bits(c.save) | (may_sram ? 0x80 : 0));   // b1 clock, b2 its GPIO port, b7 detect
     wr8(DRV_gba_ctrl_ADDR, cfg);
     wr8(DRV_gba_cache_ADDR, 1);
     for (int i = 0; i < 1000 && (rd8(DRV_gba_cache_ADDR) & 1); i++) g_api->sys->delay_us(10);
@@ -346,6 +356,19 @@ int op_poll(CoreCtx *, const OpArgs &, OpOut &)
     if (!g_cart.loaded) {
         if (!g_hinted && g_api->ctx) g_hinted = g_api->ctx->notice("Choose a .gba file in Library (F3); the BIOS goes in roms/gba_bios.bin", true);
         return OPE_OK;
+    }
+    // the game selected the SRAM window of a cartridge set to EEPROM or no save: the core switched to SRAM, the file follows
+    if (g_cart.save != S_SRAM && (rd8(DRV_gba_save_found_ADDR) & 0x80)) {
+        g_cart.save = S_SRAM;
+        g_cart.save_size = SAVE_SIZES[S_SRAM];
+        int q = 0;
+        g_save_note[0] = 0;
+        str_add(g_save_note, sizeof g_save_note, &q, "SRAM (the game's own choice)");
+        if (!g_wb && g_cart.save_path[0] && g_api->wb) {
+            SvcWbMedium m = { (uint32_t)sizeof(SvcWbMedium), g_cart.save_path, g_cart.name, writer, nullptr, true, nullptr };
+            g_wb = g_api->wb->register_medium(&m) == SVCWB_OK;
+        }
+        if (g_api->ctx) g_api->ctx->notice("The game saves in SRAM: its save type is switched to SRAM", false);
     }
     const uint32_t w = rd32(DRV_gba_save_writes_ADDR);
     const bool changed = w != g_save_writes;

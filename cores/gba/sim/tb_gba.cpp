@@ -3,7 +3,7 @@
 // run for a number of frames, the picture read back from the frame buffer as the host would read it. Written for this core.
 //
 //   tb_gba --bios FILE --rom FILE [--frames N] [--out FILE.ppm] [--save sram|flash64|flash128|eeprom|eeprom512] [--save-in FILE]
-//          [--save-out FILE] [--rtc] [--stats] [--audio FILE] [--pad-test [--pad-swap]] [--rtc-set B0,..,B7 [--rtc-test]] [--dump FILE]
+//          [--save-detect] [--save-out FILE] [--rtc] [--stats] [--audio FILE] [--pad-test [--pad-swap]] [--rtc-set B0,..,B7 [--rtc-test]] [--dump FILE]
 //
 // The DDR2 as rtl/gba_mem.v and layer2_gba.v lay it out (MultiCore's layout for a large SDK core): EWRAM at 0x01000000, the save memory at
 // 0x01040000, the four frame buffers from 0x01C00000 (1 MiB apart, rows of 480 bytes back to back as
@@ -45,7 +45,7 @@ int main(int argc, char** argv) {
     const char *bios_path = nullptr, *rom_path = nullptr, *out = nullptr, *save_in = nullptr, *save_out = nullptr, *audio_path = nullptr;
     const char* dump = nullptr;
     int frames = 300;
-    bool rtc = false, stats = false, pad_test = false, pad_swap = false, rtc_test = false, rtc_set = false;
+    bool rtc = false, stats = false, detect = false, pad_test = false, pad_swap = false, rtc_test = false, rtc_set = false;
     uint8_t rtc_bytes[8] = {0};
     int bk_type = 0, bk_size = 0, bk_auto = 0;
     uint32_t save_bytes = 0;
@@ -62,6 +62,7 @@ int main(int argc, char** argv) {
         else if (a == "--dump") dump = next();
         else if (a == "--rtc") rtc = true;
         else if (a == "--stats") stats = true;
+        else if (a == "--save-detect") detect = true;
         else if (a == "--pad-test") pad_test = true;
         else if (a == "--pad-swap") pad_swap = true;
         else if (a == "--rtc-test") rtc_test = true;
@@ -104,7 +105,7 @@ int main(int argc, char** argv) {
         memcpy(&ddr[save_off], s.data(), s.size() < save_bytes ? s.size() : save_bytes);
     }
 
-    t->run = 0; t->reset = 1; t->has_rtc = rtc; t->bk_type = bk_type; t->bk_size = bk_size; t->bk_auto = bk_auto;
+    t->run = 0; t->reset = 1; t->has_rtc = rtc; t->bk_type = bk_type; t->bk_size = bk_size; t->bk_auto = bk_auto; t->bk_detect = detect;
     t->rom_last = (uint32_t)rom.size() - 1;
     t->app_pad = 0; t->joy1 = 0; t->joy2 = 0; t->keys = 0; t->bios_we = 0; t->rtc_sel = 0; t->rtc_wr = 0; t->rtc_we = 0;
     t->ui_rst = 1; t->c_rdy = 1; t->c_rd_valid = 0; t->e_rdy = 1;
@@ -147,6 +148,7 @@ int main(int argc, char** argv) {
                 rq.push_back({d, a});
                 ddr_reads++;
             } else {
+                if ((t->save_found & 0x80) && save_bytes < 32768) save_bytes = 32768;   // the game switched to SRAM: the app's size
                 if (off < 0x40000 + 0x20000 && off >= 0x40000 + save_bytes && save_bytes)
                     fprintf(stderr, "tb_gba: a save write at 0x%08X, past the save memory\n", a * 2);
                 for (int j = 0; j < 16; j++)
@@ -319,6 +321,8 @@ int main(int argc, char** argv) {
         fclose(audio);
         fprintf(stderr, "tb_gba: audio %llu samples in %llu clocks\n", (unsigned long long)au_samples, (unsigned long long)cycle);
     }
+    const uint8_t save_found = t->save_found;           // before the idle below: run = 0 resets the machine, and the detection with it
+    if ((save_found & 0x80) && save_bytes < 32768) save_bytes = 32768;
     if ((save_out && save_bytes) || dump) {
         // the save memory as the app's writer reads it, EWRAM as the DDR2 holds it: after the cache's writes, so idle a while first
         t->run = 0;
@@ -340,9 +344,9 @@ int main(int argc, char** argv) {
     }
     if (stats)
         fprintf(stderr, "tb_gba: clocks %llu, frames %d, held %llu (%.2f%%), ROM line misses %u, EWRAM line misses %u, DDR2 reads %llu writes %llu, "
-                "save writes %llu, frame buffer lines overrun %u\n", (unsigned long long)cycle, frame_no, (unsigned long long)held,
+                "save writes %llu, save type 0x%02X, frame buffer lines overrun %u\n", (unsigned long long)cycle, frame_no, (unsigned long long)held,
                 cycle ? 100.0 * held / cycle : 0.0, t->rom_misses, t->ew_misses, (unsigned long long)ddr_reads, (unsigned long long)ddr_writes,
-                (unsigned long long)save_writes, t->fb_over);
+                (unsigned long long)save_writes, save_found, t->fb_over);
     if (!done) { fprintf(stderr, "tb_gba: %d of %d frames in the clock limit\n", frame_no, frames); return 1; }
     if (pad_test && pad_bad) { printf("tb_gba: %d pad case(s) failed\n", pad_bad); return 1; }
     delete t;

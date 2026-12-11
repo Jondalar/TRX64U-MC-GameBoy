@@ -29,6 +29,8 @@ module sim_gba (
     input  wire        bk_auto,
     input  wire        bk_size,
     input  wire [1:0]  bk_type,
+    input  wire        bk_detect,
+    output wire [7:0]  save_found,
     input  wire [24:0] rom_last,
     input  wire [9:0]  app_pad,          // gba_pad's sources: the app's pad register, joysticks, keys
     input  wire [4:0]  joy1,
@@ -97,7 +99,7 @@ module sim_gba (
         .io_cartConfig_hasGyro(1'b0), .io_cartConfig_hasAccel(1'b0), .io_cartConfig_hasRtc(has_rtc), .io_cartConfig_hasRumble(1'b0),
         .io_cartConfig_hasGpio(has_rtc), .io_cartConfig_backupAutodetect(bk_auto), .io_cartConfig_backupSize(bk_size),
         .io_cartConfig_backupType(bk_type), .io_cartConfig_enabled(1'b1),
-        .io_romSize(rom_last),
+        .io_romSize(rom_last), .io_saveDetect(bk_detect), .io_saveFound(save_found),
         .io_keypad_l(k_l), .io_keypad_r(k_r), .io_keypad_down(k_down), .io_keypad_up(k_up), .io_keypad_left(k_left),
         .io_keypad_right(k_right), .io_keypad_start(k_start), .io_keypad_select(k_sel), .io_keypad_b(k_b), .io_keypad_a(k_a),
         .io_ppu_pixel(px), .io_ppu_valid(px_valid), .io_ppu_hblank(ppu_hb), .io_ppu_vblank(ppu_vblank),

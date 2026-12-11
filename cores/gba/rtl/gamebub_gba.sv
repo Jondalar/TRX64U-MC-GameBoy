@@ -13321,7 +13321,8 @@ module gba_CartridgeController(
   output [15:0] io_cartridge_ADLoOut,
   input  [7:0]  io_cartridge_AHiIn,
   output [7:0]  io_cartridge_AHiOut,
-  output        io_cartridge_reqStart,
+  output        io_cartridge_nCS2,
+                io_cartridge_reqStart,
                 io_cartridge_reqRom,
                 io_cartridge_reqWrite,
   output [23:0] io_cartridge_reqAddress,
@@ -13716,6 +13717,7 @@ module gba_CartridgeController(
           : _GEN_9 | ~((_GEN_15 | _GEN_17) & currentIsWrite)
               ? io_busTargetRom_address[23:16]
               : io_busTargetRam_dataWrite;
+  assign io_cartridge_nCS2 = reg_nCS2;
   assign io_cartridge_reqStart =
     _GEN_10 ? _GEN_1 : _GEN_9 ? ~reg_nCS & _GEN_11 | _GEN_1 : _GEN_15 | _GEN_1;
   assign io_cartridge_reqRom = _GEN_16 | state != 3'h4;
@@ -14895,7 +14897,8 @@ module gba_GBA(
   output [15:0] io_cartridge_ADLoOut,
   input  [7:0]  io_cartridge_AHiIn,
   output [7:0]  io_cartridge_AHiOut,
-  output        io_cartridge_reqStart,
+  output        io_cartridge_nCS2,
+                io_cartridge_reqStart,
                 io_cartridge_reqRom,
                 io_cartridge_reqWrite,
   output [23:0] io_cartridge_reqAddress,
@@ -15650,6 +15653,7 @@ module gba_GBA(
     .io_cartridge_ADLoOut       (io_cartridge_ADLoOut),
     .io_cartridge_AHiIn         (io_cartridge_AHiIn),
     .io_cartridge_AHiOut        (io_cartridge_AHiOut),
+    .io_cartridge_nCS2          (io_cartridge_nCS2),
     .io_cartridge_reqStart      (io_cartridge_reqStart),
     .io_cartridge_reqRom        (io_cartridge_reqRom),
     .io_cartridge_reqWrite      (io_cartridge_reqWrite),
@@ -17630,6 +17634,8 @@ module gba_TrxGba(
   input  [31:0] io_rtcDataIn,
   output [31:0] io_rtcDataOut,
   input         io_rtcDataWrite,
+                io_saveDetect,
+  output [7:0]  io_saveFound,
   output        io_stalled,
                 io_enable
 );
@@ -17642,6 +17648,7 @@ module gba_TrxGba(
   wire        _gba_io_cartridge_nCS;
   wire [15:0] _gba_io_cartridge_ADLoOut;
   wire [7:0]  _gba_io_cartridge_AHiOut;
+  wire        _gba_io_cartridge_nCS2;
   wire        _gba_io_cartridge_reqStart;
   wire        _gba_io_cartridge_reqRom;
   wire        _gba_io_cartridge_reqWrite;
@@ -17652,6 +17659,29 @@ module gba_TrxGba(
   wire        _gba_io_ewramStall;
   wire        stall = _cart_io_stall | _gba_io_ewramStall;
   wire        enable = io_run & ~stall;
+  reg         sramFound;
+  reg         eepromFound;
+  wire        toSram =
+    io_saveDetect & ~sramFound & ~eepromFound & ~_gba_io_cartridge_nCS2
+    & ((&io_cartConfig_backupType) | io_cartConfig_backupType == 2'h0);
+  wire        useSram = sramFound | toSram;
+  wire [1:0]  useType = useSram ? 2'h1 : io_cartConfig_backupType;
+  wire        useSize = ~useSram & io_cartConfig_backupSize;
+  always @(posedge clock) begin
+    if (reset) begin
+      sramFound <= 1'h0;
+      eepromFound <= 1'h0;
+    end
+    else begin
+      sramFound <= toSram | sramFound;
+      eepromFound <=
+        io_saveDetect & ~sramFound & _gba_io_cartridge_reqStart & _gba_io_cartridge_reqRom
+        & _gba_io_cartridge_reqWrite
+        & (io_romSize[24]
+             ? (&(_gba_io_cartridge_reqAddress[23:7]))
+             : _gba_io_cartridge_reqAddress[23]) | eepromFound;
+    end
+  end // always @(posedge)
   gba_GBA gba (
     .clock                   (clock),
     .reset                   (reset),
@@ -17663,6 +17693,7 @@ module gba_TrxGba(
     .io_cartridge_ADLoOut    (_gba_io_cartridge_ADLoOut),
     .io_cartridge_AHiIn      (_cart_io_interface_AHiIn),
     .io_cartridge_AHiOut     (_gba_io_cartridge_AHiOut),
+    .io_cartridge_nCS2       (_gba_io_cartridge_nCS2),
     .io_cartridge_reqStart   (_gba_io_cartridge_reqStart),
     .io_cartridge_reqRom     (_gba_io_cartridge_reqRom),
     .io_cartridge_reqWrite   (_gba_io_cartridge_reqWrite),
@@ -17704,8 +17735,8 @@ module gba_TrxGba(
     .io_config_hasRtc           (io_cartConfig_hasRtc),
     .io_config_hasGpio          (io_cartConfig_hasGpio),
     .io_config_backupAutodetect (io_cartConfig_backupAutodetect),
-    .io_config_backupSize       (io_cartConfig_backupSize),
-    .io_config_backupType       (io_cartConfig_backupType),
+    .io_config_backupSize       (useSize),
+    .io_config_backupType       (useType),
     .io_interface_nWR           (_gba_io_cartridge_nWR),
     .io_interface_nRD           (_gba_io_cartridge_nRD),
     .io_interface_nCS           (_gba_io_cartridge_nCS),
@@ -17749,6 +17780,8 @@ module gba_TrxGba(
   assign io_rom_writeStrobe = 2'h0;
   assign io_rom_dataWrite = 16'h0;
   assign io_backup_writeStrobe = 1'h1;
+  assign io_saveFound =
+    {sramFound, useType, useSize, io_cartConfig_backupAutodetect, eepromFound, 2'h0};
   assign io_stalled = stall;
   assign io_enable = enable;
 endmodule

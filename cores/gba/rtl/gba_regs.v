@@ -5,7 +5,10 @@
 //
 //   100 CTRL       RW  b0 run (0: the machine is held in reset; the app sets it when BIOS and cartridge image are in place),
 //                      b1 cartridge clock, b2 GPIO port, b3 EEPROM size found by the game's first access, b4 the larger size (Flash
-//                      128 KiB, EEPROM 8 KiB), b6:5 save type (0 none, 1 SRAM, 2 Flash, 3 EEPROM) - Game Bub's EmulatedCartridge.Config
+//                      128 KiB, EEPROM 8 KiB), b6:5 save type (0 none, 1 SRAM, 2 Flash, 3 EEPROM) - Game Bub's EmulatedCartridge.Config;
+//                      b7 the save type from the game: an EEPROM or no save turns SRAM at the game's first SRAM access (TrxGba saveDetect)
+//   101 SAVE_FOUND R   the save type in use (TrxGba saveFound): b7 the game switched to SRAM, b6:5 type, b4 size, b3 EEPROM size
+//                      found, b2 the game wrote the EEPROM first (no switch any more)
 //   102 PAD        RW  the app's USB pad, 1 = pressed: b0 A, b1 B, b2 Select, b3 Start, b4 Up, b5 Down, b6 Left, b7 Right, b8 L, b9 R
 //   104 ROM_LAST   RW  the cartridge image's size in bytes - 1 (25 bit; Game Bub's romSize: b24 tells a 32 MiB image, whose EEPROM sits
 //                      at 0x0DFFFF00, from a smaller one, whose EEPROM is the whole 0x0D000000 range)
@@ -37,6 +40,7 @@ module gba_regs (
     output reg          bk_auto = 1'b0,
     output reg          bk_size = 1'b0,
     output reg  [1:0]   bk_type = 2'd0,
+    output reg          bk_detect = 1'b0,       // the save type from the game's first access (TrxGba saveDetect)
     output reg  [9:0]   pad = 10'd0,
     output reg  [24:0]  rom_last = 25'd0,
     output reg          flush_tgl = 1'b0,       // toggles on a CACHE write with b0
@@ -46,6 +50,7 @@ module gba_regs (
     input  wire [31:0]  stalls,
     input  wire [31:0]  save_writes,
     input  wire [31:0]  frames,
+    input  wire [7:0]   save_found,             // other clock: TrxGba saveFound
     output reg          bios_we = 1'b0,
     output reg  [13:0]  bios_addr = 14'd0,
     output reg  [7:0]   bios_data = 8'd0,
@@ -65,6 +70,7 @@ module gba_regs (
     reg        fl_pend = 1'b0;
     reg [31:0] m_a = 0, m_b = 0, m_q = 0, e_a = 0, e_b = 0, e_q = 0, s_a = 0, s_b = 0, s_q = 0, w_a = 0, w_b = 0, w_q = 0,
                f_a = 0, f_b = 0, f_q = 0, r_a = 0, r_b = 0, r_q = 0;
+    reg [7:0]  d_a = 0, d_b = 0, d_q = 0;
     reg [7:0]  q = 8'd0;
     assign rdata = q;
     always @(posedge clk) begin
@@ -76,11 +82,12 @@ module gba_regs (
         w_a <= save_writes; w_b <= w_a; if (w_a == w_b) w_q <= w_b;
         f_a <= frames;      f_b <= f_a; if (f_a == f_b) f_q <= f_b;
         r_a <= rtc_rd;      r_b <= r_a; if (r_a == r_b) r_q <= r_b;
+        d_a <= save_found;  d_b <= d_a; if (d_a == d_b) d_q <= d_b;
         if (bios_we) bios_addr <= bios_addr + 14'd1;
         bios_we <= 1'b0;
         if (we && page0) begin
             case (off)
-                12'h100: {bk_type, bk_size, bk_auto, has_gpio, has_rtc, run} <= wdata[6:0];
+                12'h100: {bk_detect, bk_type, bk_size, bk_auto, has_gpio, has_rtc, run} <= wdata;
                 12'h101: ;
                 12'h102: pad[7:0] <= wdata;
                 12'h103: {pad_hi, pad[9:8]} <= wdata;
@@ -104,7 +111,8 @@ module gba_regs (
             q <= 8'h00;
             if (page0) begin
                 case (off)
-                    12'h100: q <= {1'b0, bk_type, bk_size, bk_auto, has_gpio, has_rtc, run};
+                    12'h100: q <= {bk_detect, bk_type, bk_size, bk_auto, has_gpio, has_rtc, run};
+                    12'h101: q <= d_q;
                     12'h102: q <= pad[7:0];
                     12'h103: q <= {pad_hi, pad[9:8]};
                     12'h104: q <= rom_last[7:0];

@@ -41,6 +41,14 @@ time as BCD registers that the outside reads and writes (select 0 date, 1 status
   at 0xAC: Pokémon Ruby/Sapphire/Emerald and the other clock cartridges, the sensor games' save types), else from the library strings
   (EEPROM_V, SRAM_V, SRAM_F_V, FLASH_V, FLASH512_V, FLASH1M_V) as Game Bub's firmware scans; the save file is Game Bub's (memory, then 16
   bytes of clock and the time of writing); the clock goes on by the time off (wall clock), else from the wall clock.
+- Save type from the game (`chisel/src/trx/TrxGba.scala`, not in Game Bub): images of flash-cartridge collections are often patched to
+  SRAM and keep their EEPROM string (Minish Cap, 2026-12-11). With CTRL b7 an EEPROM or no save turns SRAM at the game's first SRAM
+  access (the select nCS2, in that clock), unless it wrote the EEPROM first; as mGBA's autodetect (`src/gba/memory.c`). The app sets b7
+  for a type from the strings, not for Game Bub's table nor the Classic NES Series (code F..., EEPROM, as mGBA's `overrides.c`); it
+  loads the save file as far as 32 KiB for such a cartridge and, when SAVE_FOUND b7 rises, writes the file at the SRAM's size. Not
+  covered: a Flash image patched to SRAM (only nCS2 may switch the type in the same clock: the other cartridge lines depend on the
+  clock enable, which depends on the type through the cartridge's stall), and an image without a save that writes 0x0E005555 first
+  gets SRAM, not Flash.
 
 **Size (G1, yosys estimate, 2026-12-11):** the machine alone, `synth_xilinx -flatten`: 23,196 LUT, 14,719 FF, 32 RAMB36 + 2 RAMB18, 34
 DSP. Beside the host and glue (13,097 LUT measured with the example core) that is about 37,000-38,000 of 32,600 LUT. Per module (not
@@ -101,7 +109,11 @@ time, so no header bytes are in the repository) start after the BIOS's intro (ab
 - G9 save reload, EEPROM (`run.sh eeprom`, `save/make_eeprom.py`; jsmolka has no EEPROM test): a program reads block 0 (as games do at
   start; the core finds the 8 KiB size from that read's length), writes four blocks through DMA 3 from IWRAM; the save memory is kept and
   given to a reading program on a fresh machine, which finds all four; without it the reader fails. The kept file has block n at byte
-  8n, its bits in the order sent: the layout other emulators' EEPROM .sav files use (`save/check_eeprom.py`).
+  8n, its bits in the order sent: the layout other emulators' EEPROM .sav files use (`save/check_eeprom.py`). Both runs have the save
+  detection on, as the app sets it: the BIOS and the program never select the SRAM window, the first EEPROM write locks the type
+  (SAVE_FOUND 0x6C).
+- Save type from the game (`tests.expect` "+detect"): jsmolka's `save/sram` on a cartridge set to EEPROM passes with the detection and
+  fails without it (the control); `save/flash64` with the detection on still passes (a Flash cartridge is never switched).
 - G10 clock, the gateware's half (`run.sh rtc`, `rtc/make_rtc.py`: the S-3511A's serial protocol through the GPIO port, as games use it;
   `rtc/check_rtc.py`): written 2024-02-28 23:59:56 and 2099-12-31 23:59:56, after 6.02 s the core's port and the program both read
   2024-02-29 00:00:02 (leap day, weekday 3 to 4) and 2000-01-01 00:00:02 (two-digit year 99 to 00, weekday 4 to 5); a frozen clock

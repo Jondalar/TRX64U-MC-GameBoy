@@ -4,6 +4,7 @@
 package trx
 
 import chisel3._
+import chisel3.util.Cat
 import lib.audio.AudioFilterChain
 import lib.mem.{MemoryInterface, PipelineMemoryInterface}
 import gba._
@@ -45,6 +46,11 @@ class TrxGba(clockRate: Int) extends Module {
     val rtcDataIn = Input(UInt(32.W))
     val rtcDataOut = Output(UInt(32.W))
     val rtcDataWrite = Input(Bool())
+    /** An EEPROM or no save turns SRAM at the game's first SRAM access (below) while high; else `cartConfig` as given */
+    val saveDetect = Input(Bool())
+    /** b7 the game switched to SRAM, b6-5 the type in use (BackupType), b4 its size, b3 the EEPROM's size autodetect, b2 the game wrote
+     *  the EEPROM first (no switch any more) */
+    val saveFound = Output(UInt(8.W))
     /** A memory was late this clock: the machine is held */
     val stalled = Output(Bool())
     /** The machine's clock enable this clock */
@@ -68,7 +74,35 @@ class TrxGba(clockRate: Int) extends Module {
   gba.io.link.in.sc := true.B
   gba.io.link.in.sd := true.B
 
-  cart.io.config := io.cartConfig
+  // The save type the game shows, as mGBA's autodetect (src/gba/memory.c: the first access to the SRAM window makes SRAM unless the
+  // type is fixed): an image whose library string says EEPROM (or that has none) but whose code was changed to use SRAM (the usual
+  // patch of flash-cartridge collections; Minish Cap, 2026-12-11) selects the SRAM window, which a real EEPROM cartridge never answers.
+  // Its first selection switches the cartridge to SRAM in that very clock; a write into the EEPROM's window first (every EEPROM
+  // transfer starts with one; the BIOS only reads there at boot) keeps the EEPROM instead. Either holds until the machine's reset
+  // (the app's load). The select nCS2 comes from a register of the cartridge controller; the other lines of the cartridge bus depend
+  // on the clock enable, which depends on the type through the cartridge's stall, so only nCS2 may switch the type in the same clock
+  // (the EEPROM's write only sets a register). Therefore a Flash image patched to SRAM, whose first write would have to be told from a
+  // Flash command by its address, is not switched, and an image without a save that selects 0x0E005555 first gets SRAM, not Flash.
+  import EmulatedCartridge.BackupType
+  val cfg = io.cartConfig
+  val bus = gba.io.cartridge
+  val eepromWindow = Mux(io.romSize(24), bus.reqAddress(23, 7).andR, bus.reqAddress(23))   // as EmulatedCartridge's `addressed`
+  val eepromWrite = bus.reqStart && bus.reqRom && bus.reqWrite && eepromWindow
+  val sramFound = RegInit(false.B)
+  val eepromFound = RegInit(false.B)
+  val toSram = io.saveDetect && !sramFound && !eepromFound && !bus.nCS2 &&
+    (cfg.backupType === BackupType.Eeprom || cfg.backupType === BackupType.None)
+  when (toSram) { sramFound := true.B }
+  when (io.saveDetect && !sramFound && eepromWrite) { eepromFound := true.B }
+  val useSram = sramFound || toSram
+  val useType = Mux(useSram, BackupType.Sram, cfg.backupType)
+  val useSize = Mux(useSram, 0.U, cfg.backupSize)
+  val cartConfig = WireDefault(cfg)
+  cartConfig.backupType := useType
+  cartConfig.backupSize := useSize
+  io.saveFound := Cat(sramFound, useType.asUInt, useSize, cfg.backupAutodetect, eepromFound, 0.U(2.W))
+
+  cart.io.config := cartConfig
   cart.io.romSize := io.romSize
   cart.io.interfaceEnable := enable
   // no sensors (spec D3): the accelerometer at rest as SimGba.scala, the gyroscope 0 as HandheldGba.scala resets it
