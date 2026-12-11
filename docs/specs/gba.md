@@ -171,6 +171,12 @@ Not yet on the bench: G9's save reload for SRAM and Flash (the same uncached sav
 - **P7 Sound:** two direct-sound FIFOs and four PSG channels.
 - **P8 Input and media:** ten buttons, ROM loading, save type by string scan, save files.
 - **P9 Cartridge clock.**
+- **P10 Menu and media** (Alex, 2026-12-11): the icon "GBA" in the style of MultiCore's core logos (`logo/make_icon.py`); the mount
+  slot "Cartridge" (`app/desc.toml` [mount], the hooks `slot_spec`, `slot_mount`, `slot_eject`): "Persist medium mounts" stores the file's
+  path and mounts it again at the next start, before the machine is released; started with no cartridge, the menu opens at Library (F3)
+  (the poll's `overlay.goto_screen`, once: an SDK core cannot use `needs_program`, audit A37); the hooks `init` (hold) and `release` (run)
+  make Reset restart the game with its save memory. A save of a restored cartridge is registered once the write-back service is there
+  (it is not while the start restores, audit A38). Loading progress: open (a file action cannot be a stepped job in SDK 0.6.3, audit A39).
 
 ## 4. Scenarios
 
@@ -187,6 +193,7 @@ Not yet on the bench: G9's save reload for SRAM and Flash (the same uncached sav
 | G9 | P8 | ROM into DDR2, save type found, save written on change and reloaded; ten button bits from pad and fallback | without the save file the RAM is empty; two keys swapped fails |
 | G10 | P9 | the GPIO RTC reads the wall clock and advances by the time off | a frozen clock fails |
 | G11 | all | Alex's cartridge files (SRAM, Flash, EEPROM, one with RTC) play on the board, saves survive a restart | hand step, with a photo |
+| G12 | P10 | on the board: a cartridge started with "Persist medium mounts" on is running after the next start of the core; with the slot empty (Eject) the next start opens the menu at Library; Reset restarts the game and keeps its save; the menu shows the icon | hand step, with a photo |
 
 ## 5. Later (not in v1, by decision)
 

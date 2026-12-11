@@ -104,6 +104,12 @@ Bench results (`sim/run.sh`, SameBoy boot ROMs):
 - **P8 Input:** USB pad and the fallback.
 - **P9 Saves and clock:** battery RAM and the MBC3 clock written to the core folder's `saves/`, the clock across power-off.
 - **P10 Savestates.**
+- **P11 Menu and media** (Alex, 2026-12-11): the icon "GB" in the style of MultiCore's core logos (`logo/make_icon.py`); the mount
+  slot "Cartridge" (`app/desc.toml` [mount], the hooks `slot_spec`, `slot_mount`, `slot_eject`): "Persist medium mounts" stores the file's
+  path and mounts it again at the next start, before the machine is released; started with no cartridge, the menu opens at Library (F3)
+  (the poll's `overlay.goto_screen`, once: an SDK core cannot use `needs_program`, audit A37); the hooks `init` (hold) and `release` (run)
+  make Reset restart the game with its save memory. A save of a restored cartridge is registered once the write-back service is there
+  (it is not while the start restores, audit A38). Loading progress: open (a file action cannot be a stepped job in SDK 0.6.3, audit A39).
 
 ## 4. Scenarios
 
@@ -123,6 +129,7 @@ Test programs are ours or the ones D10 admits; commercial games are hand steps w
 | S10 | P9 | the app writes `saves/<name>.sav` after a change and only then; a restart starts with that RAM; the MBC3 clock advances by the time off | without the save file the RAM is empty and the test says so |
 | S11 | P10 | a savestate taken and restored gives the same WRAM/VRAM/registers dump | a restore with one register changed differs |
 | S12 | all | Alex's cartridge files (a DMG game, a CGB game, an MBC3 game with clock, an MBC5 game with battery) play on the board: picture, sound, buttons, a save across a restart; Blargg's tests by hand | hand step, with a photo |
+| S13 | P11 | on the board: a cartridge started with "Persist medium mounts" on is running after the next start of the core; with the slot empty (Eject) the next start opens the menu at Library; Reset restarts the game and keeps its save; the menu shows the icon | hand step, with a photo |
 
 ## 5. Later (not in v1, by decision)
 

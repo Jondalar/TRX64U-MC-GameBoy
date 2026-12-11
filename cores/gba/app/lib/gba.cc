@@ -7,6 +7,9 @@
 //                    "Save Changed Cartridge"); the cartridge clock is read for the save
 //   gba.cartridge    state: the cartridge's file name
 //   gba.save         state: the save type found
+// The mount slot "Cartridge" (desc.toml [mount]; slot_spec, slot_mount, slot_eject): its spec is the file's path, so "Persist medium mounts"
+// mounts it again at the next start. With no cartridge after the start the menu opens at Library (F3). The hooks hold the machine (init) and
+// let it run (release), so Reset restarts the game.
 // Save type and clock as Game Bub's firmware finds them (upstream-src/gamebub/firmware/handheld/src/bitstream/gba, GPL-3.0-only; the table
 // and the strings are facts taken from it, the code is written here): first the game database by the header's game code, else the
 // library strings of the image (EEPROM_V, SRAM_V, SRAM_F_V, FLASH_V, FLASH512_V, FLASH1M_V at a 4-byte boundary).
@@ -88,13 +91,17 @@ struct Cart {
     uint32_t rom_size, save_size;
     char name[96];                                      // the file name without its folder
     char save_path[300];                                // saves/<name>.sav, empty: no save file
+    char path[260];                                     // the file, the slot's spec
+    uint8_t cfg;                                        // gba.ctrl without the run bit
 };
 Cart g_cart;
 uint32_t g_save_writes;                                 // SAVE_WRITES at the last poll
 uint8_t g_rtc[8];                                       // the clock at the last poll (the writer runs without the lock)
 uint64_t g_rtc_stamp;
 bool g_wb;                                              // the save file is registered with the write-back service
+bool g_wb_later;                                        // the write-back service was not there yet (a mount the start restores): the poll registers
 bool g_hinted;
+bool g_started;                                         // the poll saw the start's end (the stored mounts done): the menu opened when no cartridge
 char g_save_note[64] = "No cartridge";
 uint8_t g_buf[32768];
 
@@ -216,10 +223,24 @@ bool bios_load(OpOut &o)
 }
 
 // ---------------------------------------------------------------- gba.load
-int op_load(CoreCtx *, const OpArgs &a, OpOut &o)
+// The save file to the write-back service; a mount the start restores comes before the service is there (SVCWB_E_NOSERVICE): the poll tries again
+void wb_register()
+{
+    g_wb_later = false;
+    if (!g_cart.save_path[0]) return;
+    SvcWbMedium m = { (uint32_t)sizeof(SvcWbMedium), g_cart.save_path, g_cart.name, writer, nullptr, true, nullptr };
+    const int r = g_api->wb ? g_api->wb->register_medium(&m) : SVCWB_E_NOSERVICE;
+    g_wb = r == SVCWB_OK;
+    g_wb_later = r == SVCWB_E_NOSERVICE;
+}
+bool restoring() { return g_api->ctx && (g_api->ctx->state() & CTX_MEDIA_RESTORING); }
+void slot_emptied() { if (g_api->ctx) g_api->ctx->mount_notify("Cartridge"); }
+
+// A cartridge into the machine. While the base restores the stored mounts it holds the machine and releases it later (hook_release): the
+// machine is then not run here.
+int load(const char *path, OpOut &o)
 {
     if (!g_api->io || !g_api->fs) return fail(o, "No register window or file service");
-    const char *path = a.s(0);
     SvcFile *f = g_api->fs->open(path, false);
     if (!f) return fail(o, "Cannot open ", path);
     const uint64_t size = g_api->fs->fsize(f);
@@ -227,9 +248,10 @@ int op_load(CoreCtx *, const OpArgs &a, OpOut &o)
 
     // the old cartridge's save goes out before its memory is overwritten (setting Auto; Ask and Off drop it, as the base's own media)
     if (g_wb) { g_api->wb->unregister_medium(); g_wb = false; }
+    g_wb_later = false;
     wr8(DRV_gba_ctrl_ADDR, 0);                                  // held in reset
     g_cart.loaded = false;
-    if (!bios_load(o)) { g_api->fs->close(f); return OPE_FAILED; }
+    if (!bios_load(o)) { g_api->fs->close(f); slot_emptied(); return OPE_FAILED; }
 
     Cart c = {};
     c.rom_size = (uint32_t)size;
@@ -238,7 +260,7 @@ int op_load(CoreCtx *, const OpArgs &a, OpOut &o)
     char code[5] = {};
     for (uint32_t off = 0; off < c.rom_size; off += sizeof g_buf) {
         const uint32_t n = c.rom_size - off < sizeof g_buf ? c.rom_size - off : (uint32_t)sizeof g_buf;
-        if (!g_api->fs->read(f, off, g_buf, n)) { g_api->fs->close(f); return fail(o, "Cannot read ", path); }
+        if (!g_api->fs->read(f, off, g_buf, n)) { g_api->fs->close(f); slot_emptied(); return fail(o, "Cannot read ", path); }
         if (off == 0) for (int i = 0; i < 4; i++) code[i] = (char)g_buf[0xAC + i];
         g_api->io->ddr_write(ROM_OFF + off, g_buf, n);
         if (found == S_NONE) {
@@ -270,6 +292,8 @@ int op_load(CoreCtx *, const OpArgs &a, OpOut &o)
     for (const char *s = path; *s; s++) if (*s == '/') base = s + 1;
     int p = 0;
     str_add(c.name, sizeof c.name, &p, base);
+    p = 0;
+    str_add(c.path, sizeof c.path, &p, path);
     c.save_path[0] = 0;
     char dir[200];
     if (load_size && g_api->ctx && g_api->ctx->core_folder("saves", dir, sizeof dir)) {
@@ -326,19 +350,17 @@ int op_load(CoreCtx *, const OpArgs &a, OpOut &o)
     wr8(DRV_gba_ctrl_ADDR, cfg);
     wr8(DRV_gba_cache_ADDR, 1);
     for (int i = 0; i < 1000 && (rd8(DRV_gba_cache_ADDR) & 1); i++) g_api->sys->delay_us(10);
-    if (rd8(DRV_gba_cache_ADDR) & 1) return fail(o, "The cartridge cache does not clear");
+    if (rd8(DRV_gba_cache_ADDR) & 1) { slot_emptied(); return fail(o, "The cartridge cache does not clear"); }
     g_cart = c;
+    g_cart.cfg = cfg;
     g_cart.loaded = true;
     if (c.rtc) rtc_write(rtc);
     for (int i = 0; i < 8; i++) g_rtc[i] = rtc[i];
     g_rtc_stamp = now;
     g_save_writes = rd32(DRV_gba_save_writes_ADDR);
-    wr8(DRV_gba_ctrl_ADDR, cfg | 1);
+    if (!restoring()) wr8(DRV_gba_ctrl_ADDR, cfg | 1);
 
-    if (c.save_path[0] && g_api->wb) {
-        SvcWbMedium m = { (uint32_t)sizeof(SvcWbMedium), c.save_path, c.name, writer, nullptr, true, nullptr };
-        g_wb = g_api->wb->register_medium(&m) == SVCWB_OK;
-    }
+    wb_register();
     if (g_api->ctx) g_api->ctx->mount_notify("Cartridge");
     int r = 0;
     str_add(o.msg, o.msglen, &r, "Game Boy Advance: ");
@@ -348,26 +370,33 @@ int op_load(CoreCtx *, const OpArgs &a, OpOut &o)
     str_add(o.msg, o.msglen, &r, ")");
     return OPE_OK;
 }
+int op_load(CoreCtx *, const OpArgs &a, OpOut &o) { return load(a.s(0), o); }
 
 // ---------------------------------------------------------------- gba.poll
 int op_poll(CoreCtx *, const OpArgs &, OpOut &)
 {
     if (!g_api->io) return OPE_OK;
+    // the start's end (released, the stored mounts done): no cartridge, so the menu opens at Library, once
+    const uint32_t st = g_api->ctx ? g_api->ctx->state() : 0;
+    if (!g_started && (st & CTX_STARTED) && !(st & CTX_MEDIA_RESTORING)) {
+        g_started = true;
+        if (!g_cart.loaded && SVC_HAS(g_api->overlay, goto_screen)) g_api->overlay->goto_screen("F3");
+    }
     if (!g_cart.loaded) {
         if (!g_hinted && g_api->ctx) g_hinted = g_api->ctx->notice("Choose a .gba file in Library (F3); the BIOS goes in roms/gba_bios.bin", true);
         return OPE_OK;
     }
+    if (g_wb_later) wb_register();
     // the game selected the SRAM window of a cartridge set to EEPROM or no save: the core switched to SRAM, the file follows
     if (g_cart.save != S_SRAM && (rd8(DRV_gba_save_found_ADDR) & 0x80)) {
         g_cart.save = S_SRAM;
         g_cart.save_size = SAVE_SIZES[S_SRAM];
+        g_cart.cfg = (uint8_t)((g_cart.cfg & 0x06) | save_bits(S_SRAM));        // a reset starts as SRAM, no detection
+        g_cart.detect = false;
         int q = 0;
         g_save_note[0] = 0;
         str_add(g_save_note, sizeof g_save_note, &q, "SRAM (the game's own choice)");
-        if (!g_wb && g_cart.save_path[0] && g_api->wb) {
-            SvcWbMedium m = { (uint32_t)sizeof(SvcWbMedium), g_cart.save_path, g_cart.name, writer, nullptr, true, nullptr };
-            g_wb = g_api->wb->register_medium(&m) == SVCWB_OK;
-        }
+        if (!g_wb) wb_register();
         if (g_api->ctx) g_api->ctx->notice("The game saves in SRAM: its save type is switched to SRAM", false);
     }
     const uint32_t w = rd32(DRV_gba_save_writes_ADDR);
@@ -385,8 +414,44 @@ int op_poll(CoreCtx *, const OpArgs &, OpOut &)
 const char *st_cartridge(CoreCtx *) { return g_cart.loaded ? g_cart.name : ""; }
 const char *st_save(CoreCtx *) { return g_save_note; }
 
-int hook_init(char *, int) { return 0; }
-int hook_done(char *, int) { return 0; }
+// init holds the machine at every start, cold reset and reload; release lets it run (a cartridge in it). Reset is the two in turn: the game
+// starts again with its save memory.
+int hook_init(char *, int)
+{
+    if (g_api->io) wr8(DRV_gba_ctrl_ADDR, g_cart.loaded ? g_cart.cfg : 0);
+    return 0;
+}
+int hook_release(char *, int)
+{
+    if (g_api->io && g_cart.loaded) wr8(DRV_gba_ctrl_ADDR, g_cart.cfg | 1);
+    return 0;
+}
+
+// the mount slot "Cartridge": the spec is the file's path
+int slot_spec(int, char *buf, int n)
+{
+    if (!g_cart.loaded || !g_cart.path[0]) return 0;
+    int len = 0;
+    while (g_cart.path[len]) len++;
+    if (len > n - 1) return -1;
+    for (int i = 0; i <= len; i++) buf[i] = g_cart.path[i];
+    return len;
+}
+int slot_mount(int, const char *spec, char *msg, int msglen)
+{
+    OpOut o = { msg, msglen, false, nullptr, 0, 0 };
+    return load(spec, o) == OPE_OK ? 0 : 1;
+}
+int slot_eject(int, char *, int)
+{
+    if (g_wb) { g_api->wb->unregister_medium(); g_wb = false; }
+    g_wb_later = false;
+    if (g_api->io) wr8(DRV_gba_ctrl_ADDR, 0);
+    g_cart.loaded = false;
+    g_cart.path[0] = 0;
+    slot_emptied();
+    return 0;
+}
 
 const ArgSpec load_args[] = { ARG_PATH("path") };
 const LibOpDecl ops[] = {
@@ -394,8 +459,9 @@ const LibOpDecl ops[] = {
     { "gba.poll", nullptr, 0, op_poll },
 };
 const LibStateDecl states[] = { { "gba.cartridge", st_cartridge }, { "gba.save", st_save } };
-const CoreHooks hooks = { offsetof(CoreHooks, start), hook_init, hook_done, 0, 0, 0, 0 };
-const LibExportDecl exports[] = { { "corehooks", 1, &hooks, (uint32_t)offsetof(CoreHooks, start) } };
+// size: up to slot_eject (start, menu_closed, base_setting_changed: none)
+const CoreHooks hooks = { offsetof(CoreHooks, menu_video), hook_init, hook_release, 0, 0, 0, 0, 0, 0, 0, slot_spec, slot_mount, slot_eject };
+const LibExportDecl exports[] = { { "corehooks", 1, &hooks, (uint32_t)offsetof(CoreHooks, menu_video) } };
 
 }  // namespace
 

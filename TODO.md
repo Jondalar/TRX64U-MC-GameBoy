@@ -5,18 +5,21 @@ One line per item; details in the specs and the history below.
 | # | Item | State |
 |---|---|---|
 | 0 | Example path end to end with both cores as `new_core.py` made them: GitHub pipeline, builder row, pre-release `.cor`, board | pipeline green, pre-releases out; board 2026-12-11: black (halt line), then noise (row stride), both fixed; `a1c486f5`: picture and sound good in both, GBA faults in rows 7, 8 |
-| 0.1 | Builder row in `trx64mc-builder` for this repository (the MultiCore session adds it) | done 2026-12-10; host `builder` set |
-| 0.2 | CoreExample audit findings to upstream ([docs/coreexample-audit.md](docs/coreexample-audit.md)) | checked against v0.1.2: all fixed or stated except A6 (partly) and A18 (open); A28-A33 new (2026-12-11); v0.1.3 fixes A29, A32, A33 (merged); A28, A30, A31 open |
+| 0.1 | Vivado host | builder row 2026-12-10; since 2026-12-11 host `ephemeral` (Hetzner, Kawari's project and App; secrets set by Alex); first run with a missing key open |
+| 0.2 | CoreExample audit findings to upstream ([docs/coreexample-audit.md](docs/coreexample-audit.md)) | checked against v0.1.2: all fixed or stated except A6 (partly) and A18 (open); A28-A33 new (2026-12-11), A34-A39 new (2026-12-11); v0.1.3 fixes A29, A32, A33 (merged); A28, A30, A31 open |
 | 1 | `gameboy`: Game Bub vendored + generated, machine on an ideal memory (spec S1, S2, S6) | done 2026-12-10: acid2 pixel-exact, Mooneye baseline |
 | 2 | `gameboy`: cartridge in DDR2, mappers, picture, sound, input, saves, clock (S3-S10) | routed, S4-S9 pass on the bench (2026-12-11); S10 on the board |
 | 3 | `gameboy`: savestates (S11) | open |
 | 4 | `gameboy`: board session (S12) | open |
 | 5 | `gba`: fit gate G1 | done 2026-12-11: routed at 83.9 % LUT, Alex: go |
 | 6 | `gba`: the rest per spec | built ahead of G1 (2026-12-11, Alex: "bis zum fertigen gba"): machine, memories, app, bench (G5 via jsmolka, G6, G8, G9 buttons, save memory and EEPROM reload, G10 pass); G1/G3 (routed, WNS +0.239 ns, 83.9 % LUT, pre-release gba-fa4da3d5); G4 bench green; G7 bench drawn, references from the board open; G11 open |
-| 7 | `gba` board: Reset and Restart Core do nothing: the host calls the app's `init` / `release` hooks, which are empty (`gba.cc`; the same in CoreExample's `example.cc`; `gameboy`'s `init` reloads the cartridge, untested) | open, Alex 2026-12-11 |
+| 7 | Both cores: Reset and Restart Core did nothing (the hooks `init` / `release` were empty, audit A34): `init` now holds the machine, `release` lets it run | built 2026-12-11; board open |
 | 8 | `gba` board: Minish Cap could not save: the image is patched to SRAM but keeps its `EEPROM_V124` string, so the app set EEPROM and the SRAM window stayed empty (bus trace in the bench). The core now turns EEPROM / no save into SRAM at the game's first SRAM access (`TrxGba` saveDetect, as mGBA) | built 2026-12-11, bench; board open |
 | 9 | Both cores: the window readable over JTAG (`trxdbg.sh trx <off>`, `rtl/trx_jrd.v`; Alex's wish, audit A31), off with `features` without "jtag" | built 2026-12-11, l2 bench; board open |
 | 10 | Both cores: the cache clear's busy read 0 right after the CACHE write (it crosses two clocks; the app could start on a half-cleared cache); `{gb,gba}_regs.v` hold it from the write | fixed 2026-12-11, l2 bench (control `flush`) |
+| 11 | Both cores: icons "GB" / "GBA" in MultiCore's logo style (they were the example's colour bars, audit A35) | done 2026-12-11 |
+| 12 | Both cores: mount slot "Cartridge" with "Persist medium mounts"; started with no cartridge the menu opens at Library (F3) (Alex, 2026-12-11; spec P11 / P10) | built 2026-12-11, compiled, lint; board open |
+| 13 | Both cores: progress while a large cartridge loads (Alex, 2026-12-11) | not possible as a file action in SDK 0.6.3 (audit A39); decision open |
 
 Not built by decision (Alex, 2026-12-10): Super Game Boy, mappers other than MBC1/2/3/5, rewind, cheats, link cable; for `gba` also
 savestates, 2x resolution, shaders, sensors. Untested by decision: the GitHub-fork behaviour of CoreExample (this repository is a copy,
@@ -79,3 +82,11 @@ not a fork: an owner cannot fork his own repository).
   The image is SRAM-patched with its EEPROM string kept. Ruled out by controls: the EEPROM path (IWRAM and EWRAM buffers), the trimmed
   image (padded to 16 MiB fails the same). Fix: the save type from the game's first access (`TrxGba.scala`, CTRL b7, SAVE_FOUND 0x101);
   Game Bub's table and the Classic NES Series (code F...) stay fixed, as mGBA's overrides.
+- 2026-12-11: Vivado host `ephemeral` (Alex: "wir bauen ab jetzt damit weiter"): CoreExample's own host with `ci/ephemeral/` from
+  Kawari; the App `trx64-hetzner-vivado` installed on this repository, secrets `HCLOUD_TOKEN` (a token of its own, project
+  `gh-trx64-ephemeral`) and `EPH_APP_KEY` (a key of its own) set by Alex, variable `EPH_APP_ID`. The project's 8 dedicated vCPUs are
+  shared with TRX64-Ultimate and Kawari: a third server fails while both run (Alex: accepted, builds rarely overlap).
+- 2026-12-11: rows 7, 11, 12: both apps got the hold/run hooks, the mount slot "Cartridge" and the menu at Library on an empty start
+  (from MultiCore's NES pattern, `cores/nes/app/lib/nes.cc:159-179`); the icons "GB" / "GBA" follow MultiCore's
+  `tools/core_logos/build.py`. Compiled against SDK 0.6.3 (a misspelt register name fails), `lint core:gameboy` and `core:gba` green.
+  Row 13: a file action cannot report progress in SDK 0.6.3 (A39).

@@ -78,6 +78,11 @@ ext = ".gba"
   bind = [ { arg = "path", file = true } ]
   closes_menu = true
 
+# ---- the mount slot of the core's own engine (lib/gba.cc: slot_spec, slot_mount, slot_eject): "Persist medium mounts" stores the
+# cartridge's path and mounts it again at the next start
+[mount]
+names = ["Cartridge"]
+
 # ---- the USB pads: bit n of gba.pad is buttons[n]; the default map puts A right and B below, L and R on the shoulders
 [pad]
 output = "registers"

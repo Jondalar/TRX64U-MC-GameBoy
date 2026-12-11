@@ -106,6 +106,11 @@ ext = ".gbc"
   bind = [ { arg = "path", file = true } ]
   closes_menu = true
 
+# ---- the mount slot of the core's own engine (lib/gameboy.cc: slot_spec, slot_mount, slot_eject): "Persist medium mounts" stores the
+# cartridge's path and mounts it again at the next start
+[mount]
+names = ["Cartridge"]
+
 # ---- the USB pads: bit n of gb.pad is buttons[n]; the default map puts A right and B below, as on the Game Boy
 [pad]
 output = "registers"

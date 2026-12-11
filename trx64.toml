@@ -18,8 +18,9 @@ publish_refs = ["main"]
 # where the bitstream is built (D8): none = never in CI (a missing key is red with a message; build with tools/build_local.sh and publish
 # with ci/bits.py publish), local = a self-hosted runner (runners/local/, docs/upstream/runner-local.md), ephemeral = a rented server
 # (ci/ephemeral/, docs/upstream/runner-ephemeral.md), builder = the maintainer's builder by its row of this repository (D17,
-# docs/upstream/pipeline.md "Vivado host builder"); this repository's row exists since 2026-12-10
-host = "builder"
+# docs/upstream/pipeline.md "Vivado host builder"). Since 2026-12-11 ephemeral (Alex): the Hetzner project of TRX64-Ultimate and Kawari, the
+# GitHub App trx64-hetzner-vivado installed here, secrets HCLOUD_TOKEN and EPH_APP_KEY, variable EPH_APP_ID; [ephemeral] keeps the defaults
+host = "ephemeral"
 runner_label = "trx64-vivado"
 image = "vivado-env:2024.1"
 # GitHub numeric user ids whose own pushes start Vivado without the approval of the environment `vivado`
