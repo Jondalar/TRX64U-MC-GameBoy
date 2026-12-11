@@ -12,7 +12,7 @@ One line per item; details in the specs and the history below.
 | 3 | `gameboy`: savestates (S11) | open |
 | 4 | `gameboy`: board session (S12) | open |
 | 5 | `gba`: fit gate G1 | yosys: over (about 37k of 32.6k LUT); Vivado run open, then go/no-go with Alex |
-| 6 | `gba`: the rest per spec | built ahead of G1 (2026-12-11, Alex: "bis zum fertigen gba"): machine, memories, app, bench (G5 via jsmolka, G6, G8, G9 buttons, save memory and EEPROM reload, G10 pass); G1 (first Vivado run: block RAM over, fixed), G4, G7, G11 open |
+| 6 | `gba`: the rest per spec | built ahead of G1 (2026-12-11, Alex: "bis zum fertigen gba"): machine, memories, app, bench (G5 via jsmolka, G6, G8, G9 buttons, save memory and EEPROM reload, G10 pass); G1 (Vivado: block RAM over, fixed; then LUT over, sprite buffer rewritten), G4, G7, G11 open |
 
 Not built by decision (Alex, 2026-12-10): Super Game Boy, mappers other than MBC1/2/3/5, rewind, cheats, link cable; for `gba` also
 savestates, 2x resolution, shaders, sensors. Untested by decision: the GitHub-fork behaviour of CoreExample (this repository is a copy,
@@ -42,3 +42,5 @@ not a fork: an owner cannot fork his own repository).
 - 2026-12-11: `gba` first Vivado run (builder): placement refused, block RAM 163 of 150 RAMB18. Two of our memories were written with a
   byte part select at a variable position and built one bit wide per block RAM; fixed (byte enables, EWRAM cache data a halfword wide),
   both caches 8 KiB.
+- 2026-12-11: `gba` second Vivado run: block RAM fits, LUTs do not (about 95 %). Game Bub's sprite line buffer rebuilt as LUT RAM with
+  valid bits (one edit of the vendored tree, proven by an old/new picture comparison), the host without its C64 video path.

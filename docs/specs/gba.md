@@ -54,7 +54,19 @@ management, which then built IWRAM, the BIOS, the sprite VRAM, palette, OAM and 
 host 26.5 (the `gameboy` build's own report), Game Bub's memories 37 (VRAM 24, IWRAM 8, BIOS 4, palette and OAM 1), the frame
 buffer writer 2, leaving about 9.5 for the caches; a memory written from both sides (the EWRAM cache) is true dual port, at most 36
 bits a port. Fixed: byte enables with constant indices (`gba_bios`), the EWRAM data a halfword wide, both caches 8 KiB (ROM 2 tiles,
-EWRAM 2, tags 1): about 70.5 of 75 tiles. The next run's numbers decide G1.
+EWRAM 2, tags 1): about 70.5 of 75 tiles.
+
+**Vivado, second run (2026-12-11, commit 8c7094d):** block RAM as counted (every memory in block RAM); placement refused for LUTs:
+35,386 LUT cells after synthesis (about 30,900 LUT after packing, at the `gameboy` build's ratio: 95 % of 32,600), 33,439 flip-flops.
+The largest single cause: Game Bub's sprite line buffer (`ObjectBuffer`, two of them), 240 entries of 14 bits as registers reset to 0
+at the start of every line, which leaves Vivado 3,360 flip-flops and two 240-way multiplexers per buffer (yosys: 3,405 LUT each).
+Changed (one edit of the vendored tree, `chisel/gamebub/FROM`): the entries in a memory without reset (LUT RAM) and a valid bit per
+entry that the line's reset clears, so an entry not written since reads 0 as before (yosys: 551 LUT, 28 RAM128X1D, 256 flip-flops
+each). Proof: a sprite program (`sim/obj/make_obj.py`: 34 sprites, every size, flips, 8 bits a pixel, priorities against BG0 and
+each other, semi-transparent, object window, mosaic, affine and double size, cut at three edges) draws the same picture with the
+old and the new Verilog; the new one with the valid bit ignored draws another. And the host without its C64 video path
+(`NO_C64VIDEO`, as MultiCore's NES, SNES and A1200 builds: no VIC scaler, no C64 freeze text; the menu overlay stays). Expected
+about 25,000 LUT (77 %). The next run's numbers decide G1.
 
 Bench (`sim/run.sh`, the user's BIOS by `GBA_BIOS`, D7): jsmolka/gba-tests (MIT) on the board's path (`gba_mem` against a DDR2 model,
 `gba_video`, `ddt_pixw`), the result line read from the frame buffer (`check_text.py`); `tests.expect` holds what each program gives.

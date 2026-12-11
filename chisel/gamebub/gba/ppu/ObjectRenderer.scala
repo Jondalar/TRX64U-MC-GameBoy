@@ -80,12 +80,17 @@ class ObjectBuffer extends Module {
     val readData = Output(UInt((new ObjectBufferEntry).getWidth.W))
   })
 
-  val buffer = RegInit(VecInit.fill(240)(0.U((new ObjectBufferEntry).getWidth.W)))
+  // TRX64U edit (chisel/gamebub/FROM): the entries in a memory without reset, which Vivado builds from LUT RAM, and a valid bit per
+  // entry that the reset (every line) clears; an entry not written since then reads 0, as from the register vector reset to 0 that
+  // this replaces (240 x 14 flip-flops and two 240-way multiplexers per buffer did not fit the XC7A50T).
+  val buffer = Mem(256, UInt((new ObjectBufferEntry).getWidth.W))
+  val valid = RegInit(VecInit.fill(256)(false.B))
   when (io.writeEnable) {
-    buffer(io.writeIndex) := io.writeData
+    buffer.write(io.writeIndex, io.writeData)
+    valid(io.writeIndex) := true.B
   }
-  io.writeReadback := buffer(io.writeIndex)
-  io.readData := buffer(io.readIndex)
+  io.writeReadback := Mux(valid(io.writeIndex), buffer.read(io.writeIndex), 0.U)
+  io.readData := Mux(valid(io.readIndex), buffer.read(io.readIndex), 0.U)
 }
 
 class ObjectRenderer extends Module {

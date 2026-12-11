@@ -8,9 +8,11 @@ experimental = true                      # until the board test (spec G11)
 # the blocks the gateware reads (each blocks/<name>/, staged by tools/build_core.sh): a change in another block does not move this core's key
 blocks       = ["host", "common", "gideon", "icepi", "tools", "ddt"]
 # the host's build switches (MultiCore's mono_env): TRX_FEATURES = the host blocks besides the core (uci, jtag, streams), TRX_DEFS = Verilog
-# defines for the whole design. The network stays in (no NO_NET).
+# defines for the whole design. NO_C64VIDEO: hdmi_out without the VIC path (vic_scaler) and the C64 freeze text (c64_text), which a
+# console never shows, as MultiCore's NES, SNES and A1200 builds (spec docs/specs/gba.md G1); the menu overlay stays. The network stays
+# in (no NO_NET).
 features     = "jtag"
-defs         = ""
+defs         = "NO_C64VIDEO"
 # the core's RTL besides layer2_gba.v, read in this order by build.tcl
 rtl          = ["rtl/gamebub_gba.sv", "rtl/gba_clk.v", "rtl/gba_regs.v", "rtl/gba_pad.v", "rtl/gba_bios.v", "rtl/gba_mem.v", "rtl/gba_video.v"]
 icon         = "logo/icon.rgb565"

@@ -1,11 +1,11 @@
-# FROM: where the files of this folder come from. Copied by hand from the upstream repository; nothing here is edited.
-# Our changes live in ../src/trx/ (TrxGameboy, TrxCartridge, TrxMbc1, TrxGba).
+# FROM: where the files of this folder come from. Copied by hand from the upstream repository; edited only where `edits` names it,
+# each edit marked "TRX64U edit" in the file. Our other changes live in ../src/trx/ (TrxGameboy, TrxCartridge, TrxMbc1, TrxGba).
 repository = "elipsitz/gamebub"
 commit = "db5a26e99411b0f6e3d213a9df454296cf7e1142"
 source = "fpga/src/main/scala"
 what = "Game Bub (Eli Lipsitz): the Game Boy machine (gameboy/), the Game Boy Advance machine (gba/) with the two memory interfaces and the logger it uses (two files of lib/mem/, lib/log/), the audio filter chain (lib/audio/), the Game Boy CPU microcode table, the licence"
 licence = "CERN-OHL-S-2.0 (the repository's fpga/ licence)"
-edits = []
+edits = ["gba/ppu/ObjectRenderer.scala: ObjectBuffer, the sprite line buffer, as a memory without reset plus a valid bit per entry (LUT RAM instead of 2 x 3,360 flip-flops, spec docs/specs/gba.md G1)"]
 files = [
   "gameboy (from fpga/src/main/scala/gameboy)",
   "gba (from fpga/src/main/scala/gba)",
