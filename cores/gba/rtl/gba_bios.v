@@ -17,5 +17,10 @@ module gba_bios (
     integer i;
     initial for (i = 0; i < 4096; i = i + 1) mem[i] = 32'd0;
     always @(posedge clk) if (rd) q <= mem[addr];
-    always @(posedge wclk) if (we) mem[waddr[13:2]][8 * waddr[1:0] +: 8] <= wdata;
+    // byte write enables with constant indices (the block RAM's own byte enables; a part select at a variable position does not map)
+    wire [3:0]  be = we ? 4'd1 << waddr[1:0] : 4'd0;
+    integer     b;
+    always @(posedge wclk)
+        for (b = 0; b < 4; b = b + 1)
+            if (be[b]) mem[waddr[13:2]][8 * b +: 8] <= wdata;
 endmodule

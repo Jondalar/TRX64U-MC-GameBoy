@@ -10,6 +10,10 @@
 #   GBA_BIOS=... cores/gba/sim/run.sh NAME    one program (e.g. arm/arm, save/sram)
 #   GBA_BIOS=... cores/gba/sim/run.sh pad     only the buttons (pad/): every source of gba_pad alone reaches its KEYINPUT bit; the control
 #                                             (two expectations swapped) must fail
+#   GBA_BIOS=... cores/gba/sim/run.sh eeprom  only the EEPROM save (save/): a program writes four blocks, the save memory is kept and given to
+#                                             a reading program on a fresh machine, which must find them; without it, it must not
+#   GBA_BIOS=... cores/gba/sim/run.sh swi     only the BIOS calls (swi/): Div, Sqrt, ArcTan2, CpuSet, CpuFastSet, LZ77, RL, Huffman, BitUnPack,
+#                                             the affine sets and VBlankIntrWait against values computed here; the control must fail
 #   GBA_BIOS=... cores/gba/sim/run.sh sound   only the sound (sound/): each PSG channel and direct sound A from DMA alone shows its
 #                                             frequency, everything off is silent
 #   GBA_BIOS=... cores/gba/sim/run.sh rtc     only the cartridge clock (rtc/): the app's clock arithmetic against Python's datetime, then
@@ -69,6 +73,30 @@ if [ "$what" = all ] || [ "$what" = pad ]; then
   if "$obj/Vsim_gba" --bios "$GBA_BIOS" --rom "$CACHE/pad.gba" --frames 300 --pad-test --pad-swap > "$CACHE/pad-swap.log" 2>&1; then
     echo "FAIL pad (control): two swapped expectations passed"; bad=1
   else echo "ok   pad (control): two swapped expectations fail"; fi
+fi
+pixel0() {   # pixel0 PPM: the pixel at (0, 0) as the program wrote it (10 bits: the red and the green field)
+  python3 -I -c 'import sys; d = open(sys.argv[1], "rb").read(); p = d[d.index(b"255\n") + 4:]; print("%03X" % ((p[0] >> 3) | (p[1] >> 3) << 5))' "$1"
+}
+if [ "$what" = all ] || [ "$what" = eeprom ]; then
+  python3 -I "$HERE/save/make_eeprom.py" "$CACHE/gba-tests/arm/arm.gba" "$CACHE/eeprom_w.gba" "$CACHE/eeprom_r.gba" || exit 2
+  rm -f "$CACHE/eeprom.sav"
+  "$obj/Vsim_gba" --bios "$GBA_BIOS" --rom "$CACHE/eeprom_w.gba" --save eeprom --frames 290 --save-out "$CACHE/eeprom.sav" \
+    --out "$CACHE/eeprom_w.ppm" > /dev/null 2>&1
+  "$obj/Vsim_gba" --bios "$GBA_BIOS" --rom "$CACHE/eeprom_r.gba" --save eeprom --frames 290 --save-in "$CACHE/eeprom.sav" \
+    --out "$CACHE/eeprom_r.ppm" > /dev/null 2>&1
+  "$obj/Vsim_gba" --bios "$GBA_BIOS" --rom "$CACHE/eeprom_r.gba" --save eeprom --frames 290 --out "$CACHE/eeprom_c.ppm" > /dev/null 2>&1
+  w=$(pixel0 "$CACHE/eeprom_w.ppm"); r=$(pixel0 "$CACHE/eeprom_r.ppm"); c=$(pixel0 "$CACHE/eeprom_c.ppm")
+  [ "$w" = 111 ] && [ "$r" = 155 ] && echo "ok   eeprom: written, kept, read back on a fresh machine" \
+    || { echo "FAIL eeprom: write $w (want 111), read $r (want 155)"; bad=1; }
+  [ "$c" = 0AA ] && echo "ok   eeprom (control): without the save the reader fails" || { echo "FAIL eeprom (control): read $c (want 0AA)"; bad=1; }
+  python3 -I "$HERE/save/check_eeprom.py" "$CACHE/eeprom.sav" || bad=1
+fi
+if [ "$what" = all ] || [ "$what" = swi ]; then
+  python3 -I "$HERE/swi/make_swi.py" "$CACHE/gba-tests/arm/arm.gba" "$CACHE/swi.gba" || exit 2
+  "$obj/Vsim_gba" --bios "$GBA_BIOS" --rom "$CACHE/swi.gba" --frames 300 --out "$CACHE/swi.ppm" > /dev/null 2>&1
+  python3 -I "$HERE/swi/check_swi.py" "$CACHE/swi.ppm" || bad=1
+  if python3 -I "$HERE/swi/check_swi.py" "$CACHE/swi.ppm" --control > /dev/null; then echo "FAIL swi (control): passed"; bad=1
+  else echo "ok   swi (control): one expected value changed fails"; fi
 fi
 if [ "$what" = all ] || [ "$what" = sound ]; then
   python3 -I "$HERE/sound/make_sound.py" "$CACHE/gba-tests/arm/arm.gba" "$CACHE/sound.gba" || exit 2

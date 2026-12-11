@@ -2,8 +2,7 @@
 
 **Status:** built, not yet routed (2026-12-11): `chisel/src/trx/TrxGba.scala` around Game Bub's machine, `rtl/gamebub_gba.sv` generated,
 `layer2_gba.v` with `rtl/gba_*.v`, the app `app/lib/gba.cc` (clock arithmetic in `app/lib/gba_clock.h`), the bench `sim/run.sh`. Open:
-G1 (Vivado's numbers; yosys says it does not fit as it is, see section 1), G3, G6 beyond jsmolka's `bios` program, G7, G9's save reload,
-G4 (cache against an ideal memory), the board (G11).
+G1 (Vivado's numbers; the first run did not place, see section 1), G3, G4 (cache against an ideal memory), G7, the board (G11).
 **Replaces:** TRX64U MultiCore T183 (`docs/specs/T183-gba-core.md` there, PROPOSED). T183's verdict stands as the risk of this core: the
 machine is expected at or over what fits beside the host (T183: MiSTer GBA estimated 18,500-20,000 LUT, kewalker/gba-core about 20,800
 yosys LUT, against about 17,000 LUT that core and glue have ever had in a routed flat build). Only Vivado decides it: step G1 below.
@@ -30,9 +29,10 @@ time as BCD registers that the outside reads and writes (select 0 date, 1 status
   the Monolith board only, `__cart_rom` the C64 cartridge's): EWRAM 0x01000000-0x0103FFFF, save memory 0x01040000-0x0105FFFF, frame buffers
   0x01C00000-0x01FFFFFF (the base reads frame buffers only below 0x02000000; `ddt_regs` override with the reset value as parameter, audit
   A26), the image 0x02000000-0x03FFFFFF (32 MiB).
-- `rtl/gba_mem.v`: the three memory ports on `c_*`. ROM: a 16 KiB direct-mapped cache of 16-byte lines with a two-line prefetch on
-  entering a new line; a halfword past the image reads as its address's low 16 bits. EWRAM: a 16 KiB write-through cache (writes go
-  through an asynchronous FIFO; a read miss waits until it is empty). Save memory: every access to the DDR2.
+- `rtl/gba_mem.v`: the three memory ports on `c_*`. ROM: an 8 KiB direct-mapped cache of 16-byte lines with a two-line prefetch on
+  entering a new line; a halfword past the image reads as its address's low 16 bits. EWRAM: an 8 KiB write-through cache (writes go
+  through an asynchronous FIFO; a read miss waits until it is empty), its data memory a halfword wide (written from both sides, see
+  G1 below). Save memory: every access to the DDR2. 8 KiB each is what the block RAM leaves (G1); 16 KiB each did not fit.
 - BIOS: 16 KiB block RAM (`rtl/gba_bios.v`), written by the app from `roms/gba_bios.bin` (D2).
 - Registers: block `gba` in `app/gateware.toml` (0x101A0100-0x101A013F, `rtl/gba_regs.v`).
 - App (`app/lib/gba.cc`): refuses to start without the BIOS and says where it goes; save type first from Game Bub's game table (game code
@@ -46,6 +46,15 @@ flattened) the largest are three memories yosys builds partly from logic (`mem_s
 `mem_sram_8192x16` 1,256), the sprite line buffer (`ObjectBuffer` 3,462), the CPU (2,294), the background renderer (1,949) and the DMA
 (1,271). The memories are written as plain block-RAM patterns (registered read address), which Vivado maps to block RAM; only Vivado's
 numbers decide G1.
+
+**Vivado, first run (2026-12-11, builder, commit 897ef19):** placement refused: block RAM 163 of 150 RAMB18 after Vivado's resource
+management, which then built IWRAM, the BIOS, the sprite VRAM, palette, OAM and four host line buffers from 34,536 LUT RAM cells
+(37,558 LUT as logic). The cause was ours: two memories written with a byte part select at a variable position (`gba_mem` EWRAM data,
+`gba_bios`), which Vivado builds one bit wide per block RAM (the EWRAM cache alone 128 RAMB18). Counted per block RAM tile (75): the
+host 26.5 (the `gameboy` build's own report), Game Bub's memories 37 (VRAM 24, IWRAM 8, BIOS 4, palette and OAM 1), the frame
+buffer writer 2, leaving about 9.5 for the caches; a memory written from both sides (the EWRAM cache) is true dual port, at most 36
+bits a port. Fixed: byte enables with constant indices (`gba_bios`), the EWRAM data a halfword wide, both caches 8 KiB (ROM 2 tiles,
+EWRAM 2, tags 1): about 70.5 of 75 tiles. The next run's numbers decide G1.
 
 Bench (`sim/run.sh`, the user's BIOS by `GBA_BIOS`, D7): jsmolka/gba-tests (MIT) on the board's path (`gba_mem` against a DDR2 model,
 `gba_video`, `ddt_pixw`), the result line read from the frame buffer (`check_text.py`); `tests.expect` holds what each program gives.
@@ -62,6 +71,17 @@ time, so no header bytes are in the repository) start after the BIOS's intro (ab
 - G8 sound (`run.sh sound`, `sound/make_sound.py`, `sound/check_sound.py`; 47,995 Hz at the filter's output): square 1 439.9 Hz, square 2
   879.3 Hz, wave 517.9 Hz, noise 258.0 Hz, direct sound A from DMA 1 and timer 0 511.8 Hz (expected 439.8 / 879.7 / 520.1 / 258.0 /
   512.0, within 2 %), each on both sides; everything off is silent (rms 0.3 against 4,170 for the quietest tone).
+- G6 BIOS calls (`run.sh swi`, `swi/make_swi.py`, `swi/check_swi.py`): Div (8 cases with signs and the extremes), Sqrt (12, to
+  0xFFFFFFFF), ArcTan2 (8), CpuSet and CpuFastSet (copy and fill), LZ77UnCompWram, RLUnCompWram, HuffUnComp (240 bytes each, the
+  encoders in `swi/formats.py` checked against separately written decoders first), BitUnPack (2 and 1 bit to 8 and 4, offset, zero
+  flag), BgAffineSet, ObjAffineSet, VBlankIntrWait (5, counted by the program's own interrupt handler, VCOUNT after), Halt: each result
+  against what the script computes from GBATEK's definitions. ArcTan2 and the affine sets use the BIOS's own tables, not written down,
+  so they are checked against exact trigonometry within a tolerance (0x80 of 0x10000; 2/256; 2 pixels). The control with one
+  expected value changed fails.
+- G9 save reload, EEPROM (`run.sh eeprom`, `save/make_eeprom.py`; jsmolka has no EEPROM test): a program reads block 0 (as games do at
+  start; the core finds the 8 KiB size from that read's length), writes four blocks through DMA 3 from IWRAM; the save memory is kept and
+  given to a reading program on a fresh machine, which finds all four; without it the reader fails. The kept file has block n at byte
+  8n, its bits in the order sent: the layout other emulators' EEPROM .sav files use (`save/check_eeprom.py`).
 - G10 clock, the gateware's half (`run.sh rtc`, `rtc/make_rtc.py`: the S-3511A's serial protocol through the GPIO port, as games use it;
   `rtc/check_rtc.py`): written 2024-02-28 23:59:56 and 2099-12-31 23:59:56, after 6.02 s the core's port and the program both read
   2024-02-29 00:00:02 (leap day, weekday 3 to 4) and 2000-01-01 00:00:02 (two-digit year 99 to 00, weekday 4 to 5); a frozen clock
@@ -69,8 +89,8 @@ time, so no header bytes are in the repository) start after the BIOS's intro (ab
 - G10 clock, the app's half (`rtc/clock_test.cpp`, `rtc/check_clock.py`): `gba_clock.h` against Python's datetime, 687 cases (dates
   2000-2099 with leap days, month and year ends, weekday offsets, the round trip, the clock at load: saved plus the time off, saved
   when there is no wall clock, the wall clock when nothing is saved); the control that expects a saved clock unchanged fails.
-Not yet on the bench: G6's computed BIOS values beyond jsmolka's `bios` program, G7 (picture modes against references from the board),
-G9's save reload (a written save read back after a restart).
+Not yet on the bench: G7 (picture modes against references from the board),
+G9's save reload for SRAM and Flash (the same uncached save path as the EEPROM's, not run on its own).
 
 ## 2. Decisions (Alex, 2026-12-10)
 

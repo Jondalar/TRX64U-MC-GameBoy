@@ -20,12 +20,13 @@
 // order on c_rd_valid. One DDR2 access at a time; the EWRAM write FIFO first, then the machine's demand (a miss, a save byte), then the
 // prefetch. Every line fetch first looks at the tag: a line the prefetch brought in is not fetched twice.
 //
-// The caches: 16-byte lines, direct-mapped; ROM 2^RI lines, EWRAM 2^EI lines. `flush` (a toggle, ui_clk) clears every tag (a new
+// The caches: 16-byte lines, direct-mapped; ROM 2^RI lines, EWRAM 2^EI lines (8 KiB each: the block RAM left beside the host and
+// Game Bub's own memories, spec docs/specs/gba.md G1). `flush` (a toggle, ui_clk) clears every tag (a new
 // cartridge image); `busy` is high until the sweep is done. The bases are DDR2 byte addresses of what the app put there (16-byte aligned).
 `timescale 1ns / 1ps
 module gba_mem #(
-    parameter integer RI = 10,                  // ROM cache: 1024 lines, 16 KiB
-    parameter integer EI = 10,                  // EWRAM cache: 1024 lines, 16 KiB
+    parameter integer RI = 9,                   // ROM cache: 512 lines, 8 KiB
+    parameter integer EI = 9,                   // EWRAM cache: 512 lines, 8 KiB
     parameter [31:0]  ROM_BASE = 32'h02000000,
     parameter [31:0]  EW_BASE = 32'h01000000,
     parameter [31:0]  BK_BASE = 32'h01040000
@@ -76,11 +77,12 @@ module gba_mem #(
     // ================================================================== the cache memories (port a: machine, port b: DDR2 side)
     (* ram_style = "block" *) reg [127:0]  rdat [0:(1<<RI)-1];
     (* ram_style = "block" *) reg [RT:0]   rtag [0:(1<<RI)-1];          // {valid, tag}
-    (* ram_style = "block" *) reg [127:0]  edat [0:(1<<EI)-1];
+    (* ram_style = "block" *) reg [15:0]   edat [0:(8<<EI)-1];          // halfwords: {line, halfword}; see the EWRAM side
     (* ram_style = "block" *) reg [ET:0]   etag [0:(1<<EI)-1];
     initial begin
         for (i = 0; i < (1<<RI); i = i + 1) begin rdat[i] = 128'd0; rtag[i] = 0; end
-        for (i = 0; i < (1<<EI); i = i + 1) begin edat[i] = 128'd0; etag[i] = 0; end
+        for (i = 0; i < (1<<EI); i = i + 1) etag[i] = 0;
+        for (i = 0; i < (8<<EI); i = i + 1) edat[i] = 16'd0;
     end
 
     // ================================================================== the channels between the two sides
@@ -160,19 +162,26 @@ module gba_mem #(
     reg          e_we = 1'b0;
     reg  [15:0]  e_wd = 16'd0;
     reg  [1:0]   e_st = 2'd0;
-    reg  [127:0] ea_dat = 128'd0;
+    reg  [15:0]  ea_dat = 16'd0;
     reg  [ET:0]  ea_tag = 0;
     reg          e_need = 1'b0, e_got = 1'b0;
     wire [16:0]  e_look = es == E_IDLE ? ew_addr : e_q;
     wire         e_hit = ea_tag == {1'b1, e_q[16:3+EI]};
     wire         ea_w = es == E_LOOK && e_we && e_hit;    // a write that hits: the cached halfword too (port a's one address: e_q)
+    // The data memory is a halfword wide, as the machine reads and writes it: a memory written from both sides is a true dual-port
+    // block RAM, at most 36 bits wide a port, so a 128-bit line would cost 4 RAMB36 at any depth. Byte write enables with constant
+    // indices, the form Vivado maps to the block RAM's own (a part select at a variable position made it build 16 KiB from 128 RAMB18).
+`ifdef GBA_MEM_STALE_TEST
+    localparam   STALE = 1'b1;                  // the bench's control only (sim/run.sh mem, G4): a write that hits leaves the line stale
+`else
+    localparam   STALE = 1'b0;
+`endif
+    integer      eb;
     always @(posedge clk) begin
-        ea_dat <= edat[e_look[2+EI:3]];
+        ea_dat <= edat[e_look[2+EI:0]];
         ea_tag <= etag[e_look[2+EI:3]];
-        if (ea_w) begin
-            if (e_st[0]) edat[e_look[2+EI:3]][16 * e_q[2:0] +: 8] <= e_wd[7:0];
-            if (e_st[1]) edat[e_look[2+EI:3]][16 * e_q[2:0] + 8 +: 8] <= e_wd[15:8];
-        end
+        for (eb = 0; eb < 2; eb = eb + 1)
+            if (ea_w && !STALE && e_st[eb]) edat[e_look[2+EI:0]][8 * eb +: 8] <= e_wd[8 * eb +: 8];
     end
     always @(posedge clk) begin
         ew_done <= 1'b0;
@@ -188,7 +197,7 @@ module gba_mem #(
                 ew_done <= 1'b1; es <= E_IDLE;
             end
         end else if (e_hit) begin
-            ew_rdata <= ea_dat[16 * e_q[2:0] +: 16]; ew_done <= 1'b1; es <= E_IDLE;
+            ew_rdata <= ea_dat; ew_done <= 1'b1; es <= E_IDLE;
         end else begin
             ew_misses <= ew_misses + 32'd1; es <= E_DRAIN;
         end
@@ -270,14 +279,18 @@ module gba_mem #(
     reg  [ET:0]  eb_wtag = 0;
     reg  [RI-1:0] rb_idx = 0;
     reg  [EI-1:0] eb_idx = 0;
+    reg  [2:0]   eb_hw = 3'd0, u_hw = 3'd0;     // the EWRAM line is filled a halfword a clock
+    reg  [15:0]  eb_wd = 16'd0;
     // port b of each memory has one address, rb_idx / eb_idx: the line looked at, filled or cleared
+    integer      ub;
     always @(posedge ui_clk) begin
         rb_tag <= rtag[rb_idx];
         eb_tag <= etag[eb_idx];
         if (rb_we) rtag[rb_idx] <= rb_wtag;
         if (rb_dwe) rdat[rb_idx] <= u_dat;
         if (eb_we) etag[eb_idx] <= eb_wtag;
-        if (eb_dwe) edat[eb_idx] <= u_dat;
+        for (ub = 0; ub < 2; ub = ub + 1)
+            if (eb_dwe) edat[{eb_idx, eb_hw}][8 * ub +: 8] <= eb_wd[8 * ub +: 8];
     end
     wire         u_present = u_rom ? rb_tag == {1'b1, u_line[20:RI]} : eb_tag == {1'b1, u_line[13:EI]};
     wire [34:0]  wf_head = wf[wf_rp[3:0]];
@@ -337,15 +350,17 @@ module gba_mem #(
         U_RD: begin
             if (c_rdy) c_en <= 1'b0;
             if (c_rd_valid) begin
-                u_dat <= c_rd_data;
+                u_dat <= c_rd_data; u_hw <= 3'd0;
                 dd_byte <= c_rd_data[8 * b_byte_a[3:0] +: 8];
                 us <= u_byte ? U_DONE : U_FILL;
             end
         end
-        U_FILL: begin                            // the line and its tag into the cache
-            if (u_rom) begin rb_dwe <= 1'b1; rb_we <= 1'b1; rb_wtag <= {1'b1, u_line[20:RI]}; end
-            else begin eb_dwe <= 1'b1; eb_we <= 1'b1; eb_wtag <= {1'b1, u_line[13:EI]}; end
-            us <= U_DONE;
+        U_FILL: begin                            // the line and its tag into the cache (EWRAM: 8 clocks, the tag with the last halfword)
+            if (u_rom) begin rb_dwe <= 1'b1; rb_we <= 1'b1; rb_wtag <= {1'b1, u_line[20:RI]}; us <= U_DONE; end
+            else begin
+                eb_dwe <= 1'b1; eb_hw <= u_hw; eb_wd <= u_dat[16 * u_hw +: 16]; u_hw <= u_hw + 3'd1;
+                if (&u_hw) begin eb_we <= 1'b1; eb_wtag <= {1'b1, u_line[13:EI]}; us <= U_DONE; end
+            end
         end
         U_DONE: begin
             if (u_pf && u_two) begin             // the prefetch's second line
