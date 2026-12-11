@@ -2,7 +2,7 @@
 repository = "Jondalar/TRX64U-MultiCore"
 commit = "f598d1f3baf9a6aadff3e106cd68b59fd2707c36"
 what = "the C64U gateware skill (T279 skill 1)"
-edits = ["SKILL.md: skill_name", "SKILL.md: skill_description", "SKILL.md: skill_header"]
+edits = ["SKILL.md: skill_name", "SKILL.md: skill_description", "SKILL.md: skill_header", "SKILL.md: skill_host_or_example", "SKILL.md: skill_ram_traps"]
 files = [
   "SKILL.md (from .claude/skills/fpga-gateware/SKILL.md)",
 ]

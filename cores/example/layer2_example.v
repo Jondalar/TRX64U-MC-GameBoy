@@ -1,12 +1,17 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// The example core of TRX64U-MC-CoreExample (T279.1 P-6, D10): a test picture as an RGB565 frame buffer in the DDR2, which the host's pixel
-// layer shows on HDMI and the host's A/V port scans out at 15 kHz (blocks/host/hdmi_out.v, av_rgb.v). The module has exactly the ports of
-// the contract (blocks/contract/layer2_ports.txt, tools/layer2_ports.py check example); tools/build_core.sh renames it to `layer2`, the
-// module the host top instantiates, and builds host and core flat as one bitstream (a large core). Built after MultiCore's
-// cores/ddt_novic/layer2_ddt_novic.v: the register block, the frame writer and the raster are blocks/ddt/.
-// What the core does not use sits at the idle value of the host's decoupler (MultiCore host/top.v): no drive, no IEC, no cartridge port,
-// no sound. Network, USB and SD are the host's (the app uses them through the base); the way back to the host menu is the ICAP loader of the
-// host top (MultiCore's hand-over contract section 7).
+// EXAMPLE - owned by this core. Copy, rename and change it to what your core needs; it is not part of the host contract.
+//
+// The example core of TRX64U-MC-CoreExample: a test picture as an RGB565 frame buffer in the DDR2, which the host's pixel layer shows on HDMI
+// and the host's A/V port scans out at 15 kHz (blocks/host/hdmi_out.v, av_rgb.v).
+// What is the host's contract here: the port list of this module (blocks/contract/layer2_ports.txt, `tools/layer2_ports.py check example`),
+// the register window cw_* at 0x101A0000, the e_* DDR2 port, the halt rule below, and the `[video]` rules of the frame buffer
+// (docs/upstream/core-guide.md, "The frame buffer the host reads"). Everything else is the example's: the register block (rtl/example_regs.v),
+// the frame writer (rtl/example_pixw.v), the raster and the picture (rtl/example_dots.v, rtl/example_video.v), the clock loads, the idle values below.
+// What this file fixes: a 352 x 200 picture, which stands in five places that change together: example_pixw's COLS and LINES, example_regs' PIX_W and
+// GEOM_LINES, example_video's W and H, app/desc.toml [video] w and h, and W and H of app/lib/example.cc. ID "EXMP", four buffers.
+// tools/build_core.sh renames the module to `layer2`, the module the host top instantiates, and builds host and core flat as one bitstream
+// (a large core). What the core does not use sits at the idle value of the host's decoupler: no drive, no IEC, no cartridge port, no sound.
+// Network, USB and SD are the host's (the app uses them through the base); the way back to the host menu is the ICAP loader of the host top.
 `timescale 1ns / 1ps
 module layer2_example (
     input  wire IEC_ATN_I,
@@ -260,6 +265,8 @@ module layer2_example (
 
     // ---------------------------------------------------------------- the machine: raster, pattern, frame count
     // CTRL (0x0A0): b0 reset hold, b1 halt (Freeze), b3:2 the pattern (the menu's "Test picture", app/desc.toml)
+    // The halt line is the host's rule: c64_halt_req carries the app's stop (blocks/host/top.v: c64_halt_req = machine_ctl[3] | (app_stop & app_pause)),
+    // so never OR app_pause (a permission, 1 on the board the whole time) or app_stop into it: the machine would be held from power-on.
     wire [7:0]  ctrl;
     wire        halt = c64_halt_req | mc_halt_s[1] | machine_ctl[1] | ctrl[1];
     reg         halted_q = 1'b0;
@@ -279,7 +286,7 @@ module layer2_example (
     wire [31:0] fb_base, fb_stride;
     wire [7:0]  fb_latest, fb_seq;
     wire [15:0] fb_over;
-    ddt_regs #(.ID(32'h504D5845), .GEOM_LINES(16'd200), .PIX_W(16'd352)) regs (     // ID "EXMP", byte 0 first
+    example_regs #(.ID(32'h504D5845), .GEOM_LINES(16'd200), .PIX_W(16'd352)) regs (     // ID "EXMP", byte 0 first
         .clk(cpu_clk), .we(cw_we), .re(cw_re), .addr(cw_addr), .wdata(cw_wdata), .rdata(cw_rdata), .ack(cw_ack), .irq(cw_irq),
         .build(usr_access), .ddr_cal(ddr_cal), .px_we(px_we), .px_re(px_re), .px_rdata(px_rdata),
         .ev_vsync(px_ev_vsync), .ev_flip(px_ev_flip), .ctrl(ctrl), .status(status), .info(frames),
@@ -300,7 +307,7 @@ module layer2_example (
     assign gcr_io_nc = 1'b0;
 
     // ---------------------------------------------------------------- the picture: four RGB565 buffers in the DDR2 through the port e_*
-    ddt_pixw #(.COLS(352), .LINES(200)) pixw (
+    example_pixw #(.COLS(352), .LINES(200)) pixw (
         .sys_clk(mclk), .sys_rst(video_rst), .dotst(dotst), .rgb565(rgb565), .hblank(hblank), .vblank(vblank),
         .quiet(), .frame_tgl(), .latest(fb_latest), .seq(fb_seq), .overruns(fb_over), .lines_out(), .e_acc(), .ui_dbg(),
         .fb_base(fb_base), .fb_stride(fb_stride),
@@ -326,9 +333,9 @@ module layer2_example (
     assign pix_y = dy;
 
     // ---------------------------------------------------------------- a load on every clock port (MultiCore's DDT cores do the same)
-    ddt_clk_load ld_gclk (.clk(c64_gclk));
-    ddt_clk_load ld_sid2 (.clk(sid2x_clk));
-    ddt_clk_load ld_adc  (.clk(adc_bclk));
+    example_clk_load ld_gclk (.clk(c64_gclk));
+    example_clk_load ld_sid2 (.clk(sid2x_clk));
+    example_clk_load ld_adc  (.clk(adc_bclk));
 
     assign c64_ce = 1'b1;               // the enable of the host's c64_gclk gate: 0 would stop that clock
     assign gate_frz = 1'b1;             // the app's C64_STOP may pause the core (top.v: app_pause = gate_frz & !machine_ctl[4])

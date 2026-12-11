@@ -1,4 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+// EXAMPLE - owned by this core. Copy, rename and change it to what your core needs; it is not part of the host contract.
+// What this file fixes: a picture of W x H = 352 x 200 RGB565 pixels, rows of W x 2 bytes packed (the host's stride, the same numbers as app/desc.toml [video] w and h
+// and the frame writer's COLS and LINES).
+//
 // The code of the example core (the library `example` of app/sdk.toml, the hooks desc.toml names): the core hooks, one operation and one state.
 //   example.save     the picture on the screen as a BMP file shot_NNN.bmp in the core's folder (cores/example/ beside the .cor, on the USB stick
 //                    or the SD card it was started from): file access through the base (svc fs), the frame buffer through the DDR2 window (svc io)

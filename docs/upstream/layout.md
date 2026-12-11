@@ -7,15 +7,15 @@
 | `.github/workflows/` | upstream | `pipeline.yml`, `matrix.yml`, `vivado-sweep.yml` ([pipeline.md](pipeline.md)) |
 | `ci/` | upstream | the lane scripts, the dispatcher, the keys, the releases, `ci/ephemeral/` |
 | `runners/local/`, `vivado/` | upstream | the self-hosted runner and the recipe of the `vivado-env` image |
-| `blocks/` | upstream | the MultiCore files a core is built from, each folder with `FROM` |
+| `blocks/` | upstream | the MultiCore files a core is built from (the host's side, never the example's), each folder with `FROM` |
 | `sdk.pin` | upstream | the SDK release, with every hash ([updates.md](updates.md)) |
 | `tools/` | upstream | `new_core.py`, the build, `sdk_pin.py`, `registry_entry.py`, `check_ownership.py`, the sync |
 | `tests/` | upstream | the emulator round of a core lane |
-| `cores/example/` | upstream | the example core ([example-core.md](example-core.md)) |
+| `cores/example/` | upstream | the example core with its own RTL (`rtl/`) and layer2 bench (`sim/l2/`): the files a new core copies ([example-core.md](example-core.md)) |
 | `docs/upstream/` | upstream | these guides and the templates of the five documents |
 | `.claude/skills/` | upstream | the MultiCore framework skill and the C64U gateware skill |
 | `trx64.toml` | fork | the one configuration file |
-| `cores/<id>/` | fork | your core: `core.toml`, `layer2_<id>.v`, `rtl/`, `app/`, `override/` |
+| `cores/<id>/` | fork | your core: `core.toml`, `layer2_<id>.v`, `rtl/` (your copies of the example's RTL), `sim/l2/`, `app/`, `override/` |
 | `README.md`, `BUILD.md`, `CONTRIBUTING.md`, `PROVENANCE.md`, `LICENSING.md`, `docs/` outside `upstream/` | fork | your documents |
 
 `ci/upstream.toml` is the table. The first pattern that matches a path decides; a path that no pattern matches is the fork's.
@@ -51,7 +51,8 @@ another block does not move the core's bitstream key.
 ## Blocks
 
 `blocks/<name>/` is a copy of MultiCore files at one commit. `FROM` names the commit, the files and the edits. `tools/sync_from_multicore.py`
-writes both ([upkeep.md](upkeep.md)). Nobody edits a block file by hand.
+writes both ([upkeep.md](upkeep.md)). Nobody edits a block file by hand. A core's `rtl` list in `core.toml` names the core's own RTL files (paths
+relative to `cores/<id>/`), read after `layer2_<id>.v`; a core's `sim/` is not staged and moves no key.
 
 | Block | Stage path | What it is |
 |---|---|---|
@@ -60,8 +61,11 @@ writes both ([upkeep.md](upkeep.md)). Nobody edits a block file by hand.
 | `gideon` | `vendor/gideon/` | the parts of Gideon's 1541ultimate tree the host reads |
 | `icepi` | `vendor/icepi/` | the third-party files the host reads |
 | `tools` | `tools/` | `vivado_lib.tcl` and the like |
-| `ddt` | `blocks/ddt/` | the register block, the frame writer and the raster of the example |
 | `contract` | `contract/` | the 247 ports of `layer2` and their version |
+
+`blocks/` holds the host's side only: what the host and the host's system read. The register block, the frame writer, the raster and the picture of
+the example are not blocks: they are the example's own files, `cores/example/rtl/`, and a core of your own owns its copies
+([example-core.md](example-core.md), [core-guide.md](core-guide.md)). Until v0.1.2 they were `blocks/ddt/` ([updates.md](updates.md)).
 
 `tools/build_core.sh` builds the stage in MultiCore's shape, so the copied files keep their relative paths and need no edit.
 

@@ -35,11 +35,13 @@ outside `upstream/`. A fork that edits an upstream path gets a conflict at the n
 
 ## 3. The gateware
 
-1. Start from `cores/example/` (`tools/new_core.py <id>`): the register block, the frame writer and the raster come from
-   `blocks/ddt/`; the picture is an RGB565 frame buffer in DDR2 that the host shows on HDMI and the A/V port.
+1. Start from `cores/example/` (`tools/new_core.py <id>`): the register block, the frame writer and the raster are the example's own files, copied
+   and renamed into your core's `rtl/` (yours to change, not host files); the picture is an RGB565 frame buffer in DDR2 that the host shows on HDMI
+   and the A/V port. The rules the host reads it by (row stride = `[video] w` x 2, 16-byte rows, `latest`/`seq`) and the halt rule (never OR
+   `app_pause` into a halt) are in `docs/upstream/core-guide.md`.
 2. `core.toml` `blocks` = only what the gateware reads. Each extra block moves the key on every upstream change of it.
 3. Unused outputs sit at the idle value of the host's decoupler (see `blocks/host/top.v`), never floating.
-4. Check without Vivado first: `tools/build_core.sh <id> --stage-only`, `ci/lint.sh core:<id>`, a simulation bench of your RTL.
+4. Check without Vivado first: `tools/build_core.sh <id> --stage-only`, `ci/lint.sh core:<id>`, `cores/<id>/sim/l2/l2.sh` (layer2 against the host's side), a simulation bench of your RTL.
 5. Vivado: `tools/build_local.sh <id>` (Linux x86-64, the fork's own `vivado-env` image). Negative WNS fails the build. The budget is
    the XC7A50T: the host takes its share; read `utilization.rpt`, not an estimate.
 

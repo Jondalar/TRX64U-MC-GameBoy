@@ -16,7 +16,8 @@ Actions. No other host (Gitea, GitLab, a plain git server) is supported, and the
    `--repo owner/name` (default: the URL of `origin`; the documents name this repository, so `origin` must already be yours or you pass
    `--repo`).
 3. The tool does this:
-   - It copies `cores/example/` to `cores/mycore/` and renames the module, the ID, the app's names and the app's library (`mycore`).
+   - It copies `cores/example/` to `cores/mycore/` and renames the module, the ID, the app's names and the app's library (`mycore`). The example's own RTL
+     (`rtl/example_*.v`) and its layer2 bench (`sim/l2/`) come with it, renamed `rtl/mycore_*.v`: your core owns its copies.
    - It writes `cores = ["mycore"]` into `trx64.toml`.
    - It renders `README.md`, `BUILD.md`, `CONTRIBUTING.md`, `PROVENANCE.md` and `LICENSING.md` from `docs/upstream/templates/`.
 4. Check the ports: `python3 tools/layer2_ports.py check mycore`.

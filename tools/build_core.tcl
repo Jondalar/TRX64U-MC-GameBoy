@@ -20,7 +20,6 @@ set stop route
 if {[info exists ::env(TRX_STOP)] && $::env(TRX_STOP) ne ""} { set stop $::env(TRX_STOP) }
 set core ../vendor/icepi
 set common ../cores/common
-set ddt ../blocks/ddt
 set cdir ../cores/$id
 
 file mkdir $bdir
@@ -79,7 +78,6 @@ if {$n != 1} { error "layer2_$id.v: 'module layer2_$id ' not found exactly once"
 set fh [open $bdir/layer2_mono.v w]; puts -nonewline $fh $txt; close $fh
 set rtl {}
 if {[info exists ::env(TRX_RTL)]} { foreach f $::env(TRX_RTL) { lappend rtl $cdir/$f } }
-read_verilog [list $ddt/ddt_regs.v $ddt/ddt_pixw.v $ddt/ddt_dots.v $ddt/ddt_clk_load.v]
 foreach f $rtl {
   if {[string match *.vhd $f]} { read_vhdl -library work $f } elseif {[string match *.sv $f]} { read_verilog -sv $f } else { read_verilog $f }
 }

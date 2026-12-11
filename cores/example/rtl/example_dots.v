@@ -1,14 +1,18 @@
-// T168: the raster of the DDT cores. Written for this project (TREX), no upstream code. It replaces video_timing.v of both designs (a 864 x 312 PAL-like raster at 13.5 MHz
-// with sync, burst and a 704 sample active line): there is no analogue signal to time any more, only a picture to hand to the frame writer (ddt_pixw.v).
-// One pixel is two clocks (ph 0, 1) of `clk` (mclk, 12.2887 MHz); a line is H_TOTAL pixels, a frame V_TOTAL lines, 400 x 312 pixels = 124,800 pixels = 49.2 frames a second
-// (their raster: 312 lines, 50.08 Hz). The picture is the top left ACT_W x ACT_H, the rest is blanking for the writer (hblank / vblank).
+// SPDX-License-Identifier: GPL-3.0-or-later
+// EXAMPLE - owned by this core. Copy, rename and change it to what your core needs; it is not part of the host contract.
+//
+// The raster of the example's machine: a clock, a pixel position and the two blanking lines for the frame writer (example_pixw.v). There is no
+// analogue signal to time, only a picture to hand over.
+// What this file fixes: one pixel is two clocks (ph 0, 1) of `clk` (the example passes mclk, 12.288 MHz); a line is H_TOTAL pixels, a frame V_TOTAL
+// lines (defaults 400 x 312 = 124,800 pixels = 49.2 frames a second with mclk); x and y are 9 bit, so H_TOTAL and V_TOTAL stay below 512. The picture
+// is the top left ACT_W x ACT_H, the rest is blanking for the writer (hblank / vblank).
 //
 //   x, y        the pixel being made; stable for both clocks of the pixel (the picture logic may take its two clocks)
 //   dotst       one clock per pixel (ph 1): the writer takes `rgb565` of the pixel at this edge
-//   frame_start one clock at (x, y) = (0, 0), ph 0, never in reset: the strobe their `frame_start` was (high for one 13.5 MHz clock there)
+//   frame_start one clock at (x, y) = (0, 0), ph 0, never in reset
 //   run = 0     the raster stands still and gives no dotst: the Freeze of the core (the writer waits, the last frame stays on the screen)
 `timescale 1ns / 1ps
-module ddt_dots #(
+module example_dots #(
     parameter integer ACT_W = 352,
     parameter integer ACT_H = 256,
     parameter integer H_TOTAL = 400,

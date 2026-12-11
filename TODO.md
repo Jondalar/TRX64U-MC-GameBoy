@@ -6,7 +6,7 @@ One line per item; details in the specs and the history below.
 |---|---|---|
 | 0 | Example path end to end with both cores as `new_core.py` made them: GitHub pipeline, builder row, pre-release `.cor`, board | pipeline green, pre-releases out; board 2026-12-11: black (halt line), then noise (row stride), both fixed; board test again |
 | 0.1 | Builder row in `trx64mc-builder` for this repository (the MultiCore session adds it) | done 2026-12-10; host `builder` set |
-| 0.2 | CoreExample audit findings to upstream ([docs/coreexample-audit.md](docs/coreexample-audit.md)) | checked against v0.1.2: all fixed or stated except A6 (partly) and A18 (open); A28-A33 new (2026-12-11), to the MultiCore session |
+| 0.2 | CoreExample audit findings to upstream ([docs/coreexample-audit.md](docs/coreexample-audit.md)) | checked against v0.1.2: all fixed or stated except A6 (partly) and A18 (open); A28-A33 new (2026-12-11); v0.1.3 fixes A29, A32, A33 (merged); A28, A30, A31 open |
 | 1 | `gameboy`: Game Bub vendored + generated, machine on an ideal memory (spec S1, S2, S6) | done 2026-12-10: acid2 pixel-exact, Mooneye baseline |
 | 2 | `gameboy`: cartridge in DDR2, mappers, picture, sound, input, saves, clock (S3-S10) | routed, S4-S9 pass on the bench (2026-12-11); S10 on the board |
 | 3 | `gameboy`: savestates (S11) | open |

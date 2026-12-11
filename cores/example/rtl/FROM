@@ -1,0 +1,14 @@
+# FROM: where the first version of the files of this folder came from. History only: the files are the example's own now, edited here, never synced
+# (until v0.1.2 they were blocks/ddt/ and tools/sync_from_multicore.py renewed them; they were copied at the commit below and renamed ddt_ -> example_).
+# A core made with tools/new_core.py gets its own copy of this folder, renamed to <id>_.
+repository = "Jondalar/TRX64U-MultiCore"
+commit = "f598d1f3baf9a6aadff3e106cd68b59fd2707c36"
+source = "cores/ddt_mandel/trx"
+what = "register block (example_regs.v), frame writer (example_pixw.v), dummy raster (example_dots.v), clock load (example_clk_load.v)"
+edits = ["frame writer: the row stride follows COLS, a COLS it cannot lay out stops the elaboration", "renamed ddt_* -> example_*"]
+files = [
+  "example_clk_load.v",
+  "example_dots.v",
+  "example_pixw.v",
+  "example_regs.v",
+]

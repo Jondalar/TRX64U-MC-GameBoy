@@ -4,7 +4,9 @@
 
     python3 tools/new_core.py <id> [--name "My Core"] [--four-cc MYCR] [--repo owner/name]
 
-- copies cores/example/ to cores/<id>/ and renames it: layer2_example.v -> layer2_<id>.v (module layer2_<id>), core.toml (id, name, short),
+- copies cores/example/ to cores/<id>/ and renames it (the example's own RTL, cores/example/rtl/, and its layer2 bench, cores/example/sim/l2/, are
+  copied too: the new core owns them; example_video.v, example_pixw.v, example_dots.v, example_regs.v, example_clk_load.v become <id>_*.v, the
+  modules and the files that name them follow, so a change of the new core's frame writer or registers touches nothing of the example's): layer2_example.v -> layer2_<id>.v (module layer2_<id>), core.toml (id, name, short),
   app/desc.toml ([core] id, name, title, folder, store), app/sdk.toml ([app] name), app/ue2emu.toml, the register block's ID parameter
   (the four characters, byte 0 first) and gateware.toml's identity;
 - renames the core's library too (app/sdk.toml [[library]], desc.toml hooks and op, lib/example.cc -> lib/<id>.cc, its register function,
@@ -27,6 +29,7 @@ ROOT = os.path.dirname(HERE)
 sys.path.insert(0, HERE)
 import trx64cfg  # noqa: E402
 
+EXAMPLE_BANNER = "EXAMPLE - owned by this core. Copy, rename and change it to what your core needs; it is not part of the host contract."
 SEEDS = ["README.md", "BUILD.md", "CONTRIBUTING.md", "PROVENANCE.md", "LICENSING.md"]
 
 
@@ -100,6 +103,41 @@ def main(argv):
                                                     ("the state example.frames", "the state %s.frames" % cid)])
     sub_file(os.path.join(dst, "app", "desc.toml"), [('hooks = "example"', 'hooks = "%s"' % cid), ('op = "example.save"', 'op = "%s.save"' % cid),
                                                      ("the library example (lib/example.cc)", "the library %s (lib/%s.cc)" % (cid, cid))])
+    # the example's own RTL and bench: file names, module names and the ID follow the new core (nothing of it stays "example_")
+    own = ("rtl", "sim")
+    for sub in own:
+        for dp, _, fs in os.walk(os.path.join(dst, sub)):
+            for f in fs:
+                if f.startswith("example_"):
+                    os.rename(os.path.join(dp, f), os.path.join(dp, cid + f[len("example"):]))
+    # every file the example owns says where its copy came from: the token @@SRC:<path in cores/example/, "example" upper case>@@ survives the renames
+    # below and becomes the true path of the example's file at the end
+    def source_of(rel):
+        d, f = os.path.split(rel)
+        if d in ("rtl", "sim/l2", "sim") and f.startswith(cid + "_"):
+            f = "example_" + f[len(cid) + 1:]
+        elif rel == "layer2_%s.v" % cid:
+            f = "layer2_example.v"
+        elif rel == "app/lib/%s.cc" % cid:
+            f = "example.cc"
+        return (d + "/" if d else "") + f
+    owned = ["layer2_%s.v" % cid, "app/sdk.toml", "app/desc.toml", "app/gateware.toml", "app/ue2emu.toml", "app/lib/%s.cc" % cid] + \
+        [os.path.relpath(os.path.join(dp, f), dst) for sub in own for dp, _, fs in os.walk(os.path.join(dst, sub)) for f in fs]
+    for rel in owned:
+        pth = os.path.join(dst, rel)
+        s = open(pth, encoding="utf-8").read()
+        s = s.replace(EXAMPLE_BANNER, "Made from the example core's file (@@SRC:%s@@). Owned by this core, yours to change; it is not part of the host contract."
+                      % source_of(rel).replace("example", "EXAMPLE"))
+        open(pth, "w", encoding="utf-8").write(s)
+    for rel in ["core.toml", "layer2_%s.v" % cid, "app/gateware.toml", "app/ue2emu.toml", "app/desc.toml"] + \
+            [os.path.relpath(os.path.join(dp, f), dst) for sub in own for dp, _, fs in os.walk(os.path.join(dst, sub)) for f in fs]:
+        pth = os.path.join(dst, rel)
+        s = open(pth, encoding="utf-8").read()
+        s = re.sub(r"\bexample_(video|pixw|dots|regs|clk_load)", lambda m: "%s_%s" % (cid, m.group(1)), s)
+        if rel.startswith(own):
+            s = s.replace("layer2_example", "layer2_%s" % cid).replace("504D5845", idhex[4:]).replace('"EXMP"', '"%s"' % four).replace("cores/example/", "cores/%s/" % cid)
+            s = s.replace("The layer2 bench of the example core", "The layer2 bench of the %s core" % name).replace("of the example core", "of the %s core" % name)
+        open(pth, "w", encoding="utf-8").write(s)
     # comments that name the module, the folder or the ID of the example
     for rel in ("core.toml", "app/gateware.toml", "app/ue2emu.toml", "layer2_%s.v" % cid, "app/sdk.toml", "app/desc.toml", "app/lib/%s.cc" % cid):
         pth = os.path.join(dst, rel)
@@ -111,6 +149,16 @@ def main(argv):
                          ("The code of the example core", "The code of the %s core" % name), ("The example core", "The %s core" % name), ("of the example core", "of the %s core" % name)):
             s = s.replace(old, new)
         open(pth, "w", encoding="utf-8").write(s)
+    for dp, _, fs in os.walk(dst):
+        for f in fs:
+            pth = os.path.join(dp, f)
+            try:
+                s = open(pth, encoding="utf-8").read()
+            except UnicodeDecodeError:
+                continue
+            if "@@SRC:" in s:
+                s = re.sub(r"@@SRC:(.*?)@@", lambda m: "cores/example/" + m.group(1).replace("EXAMPLE", "example"), s)
+                open(pth, "w", encoding="utf-8").write(s)
     # trx64.toml: the cores line (the first core replaces the example's list, a further one is added) and the repository's name
     tp = trx64cfg.path()
     t = open(tp).read()

@@ -1,6 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// The machine of the example core: a raster (blocks/ddt/ddt_dots.v, 400 x 312 pixels of two mclk, 49.2 frames a second) and a test picture of
-// 352 x 200 RGB565 pixels made from the pixel's position, the chosen pattern and the frame count. No memory, no ROM.
+// EXAMPLE - owned by this core. Copy, rename and change it to what your core needs; it is not part of the host contract.
+//
+// The machine of the example core: a raster (example_dots.v, 400 x 312 pixels of two mclk, 49.2 frames a second) and a test picture of
+// 352 x 200 RGB565 pixels made from the pixel's position, the chosen pattern and the frame count. No memory, no ROM. Your core's machine
+// takes this file's place: whatever it is, it hands the frame writer rgb565, hblank, vblank and a pixel strobe (dotst).
+// What this file fixes: W = 352 and H = 200 (localparams below; the bars and the grid are laid out for them; layer2_example.v, app/desc.toml
+// [video] and example_regs.v's PIX_W / GEOM_LINES say the same numbers), RGB565, the clocks mclk (the picture) and cpu_clk (the controls).
 //   pattern 0 colour bars (eight bars, a grey ramp below)     1 grid (a line every 16 pixels, the border, the centre cross)
 //   pattern 2 gradient (red along x, green along y, blue by frame)   3 checkerboard of 8 x 8 pixels that moves one pixel a frame
 // Every pattern carries an 8 x 8 white square that runs along the bottom line: a frozen picture is visible at once.
@@ -36,7 +41,7 @@ module example_video (
 
     wire [8:0] x, y;
     wire       ph, frame_start;
-    ddt_dots #(.ACT_W(W), .ACT_H(H)) u_dots (
+    example_dots #(.ACT_W(W), .ACT_H(H)) u_dots (
         .clk(mclk), .rst(rst_v), .run(~halt_v[1]), .x(x), .y(y), .ph(ph),
         .hblank(hblank), .vblank(vblank), .dotst(dotst), .frame_start(frame_start)
     );

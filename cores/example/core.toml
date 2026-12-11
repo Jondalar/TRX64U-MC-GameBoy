@@ -5,12 +5,13 @@ name         = "Example"                 # the .cor manifest's name; app/desc.to
 short        = "EXMP"
 version      = "0.1.0"
 experimental = true                      # until the board test of T279.1 S6
-# the blocks the gateware reads (each blocks/<name>/, staged by tools/build_core.sh): a change in another block does not move this core's key
-blocks       = ["host", "common", "gideon", "icepi", "tools", "ddt"]
+# the blocks the gateware reads (each blocks/<name>/, staged by tools/build_core.sh): a change in another block does not move this core's key.
+# Only host and shared files are blocks; the example's own RTL is the core's (rtl below, cores/example/rtl/).
+blocks       = ["host", "common", "gideon", "icepi", "tools"]
 # the host's build switches (MultiCore's mono_env): TRX_FEATURES = the host blocks besides the core (uci, jtag, streams), TRX_DEFS = Verilog
 # defines for the whole design. The network stays in (no NO_NET).
 features     = "jtag"
 defs         = ""
-# the core's RTL besides layer2_example.v, read in this order by build.tcl
-rtl          = ["rtl/example_video.v"]
+# the core's own RTL besides layer2_example.v (a copy of it is yours: tools/new_core.py), read in this order by build.tcl
+rtl          = ["rtl/example_regs.v", "rtl/example_pixw.v", "rtl/example_dots.v", "rtl/example_clk_load.v", "rtl/example_video.v"]
 icon         = "logo/icon.rgb565"

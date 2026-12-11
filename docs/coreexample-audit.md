@@ -67,6 +67,17 @@ Checked by running the tool in a scratch clone of `v0.1.2` or by reading the nam
 | A17 | fixed | tags `v0.1.0`, `v0.1.1`, `v0.1.2` exist; this repository merged `v0.1.2` without a conflict |
 | A18 | open | the action pins are unchanged |
 
+## Upstream's fixes, checked against v0.1.3 (2026-12-11)
+
+Checked by reading the named file at `v0.1.3` (`351c032`) and by running `ci/lint.sh` after the merge here.
+
+| Finding | State | Evidence |
+|---|---|---|
+| A29 | fixed | `.claude/skills/c64u-gateware/SKILL.md:89-92`: the byte part select at a variable position and the 36-bit limit of a true dual port RAM |
+| A32 | fixed | `cores/example/sim/l2/` (`l2.sh`, `tb_l2.cpp`, `unisim.v`) with the controls app_pause in the halt line, a wrong and an odd COLS; `ci/lint.sh core:<id>` runs `cores/<id>/sim/l2/l2.sh` where verilator is installed (here it ran both cores' benches with their controls, green) |
+| A33 | fixed | `blocks/ddt/` gone, the example's own files in `cores/example/rtl/example_{regs,pixw,dots,clk_load}.v` marked as the core's; `example_pixw.v:9-12,193`: row stride COLS x 2, other COLS stop the elaboration; `docs/upstream/core-guide.md:37` "The frame buffer the host reads"; the skill's "Host contract or example" (`SKILL.md:13`); upgrade note in `docs/upstream/updates.md:29-49` |
+| A28, A30, A31 | open | not in v0.1.3; A31 is with MultiCore's T279.1 |
+
 ## Where the walk stands (2026-12-10)
 
 | Step of the task | State |
@@ -77,4 +88,5 @@ Checked by running the tool in a scratch clone of `v0.1.2` or by reading the nam
 | app, `.cor`, emulator round | run 48637301453 (`9ad969f`): lint 3x green, app of both cores green (1,364,788 bytes), core lanes red at `fetch` as `fork.md` says (no entry `gameboy-baf1921ab4562d8a`); emulator not reached |
 | Vivado | run 48649717132 (`02f9950`, host `builder`): waited at `bitstreams`, the builder published `bit-gameboy-baf1921ab4562d8a` (WNS +0.330 ns) and `bit-gba-7b082b02692f59b5` (WNS +0.106 ns), all jobs green in 16 min, emulator round green for both, pre-releases `gameboy-02f99504` and `gba-02f99504` (`gameboy.cor` 3,102,820 bytes). Host + example core: 13,097 LUT (40.17 %), 17,137 FF, 26.5 of 75 block RAM tiles, 33 DSP |
 | board | 2026-12-11: both `.cor` started from the host menu: black, the halt line of A32 (our fault, found by the MultiCore session); fixed. Then noise on the Game Boy, the row stride of A33; fixed, board test again |
+| sync | 2026-12-11: `v0.1.3` merged after the upgrade note's step (each core took its copies of `ddt_regs.v`, `ddt_clk_load.v` first): no conflict; lint tree and both cores green, the layer2 benches inside lint included |
 | not tested | the GitHub-fork behaviour (`fork.md` §2: Actions off in a new fork, fork pull requests, "Sync fork") |

@@ -1,6 +1,12 @@
-// T168: the register block of the two DDT cores (ddt_mandel, ddt_novic), the part of the TRX IO block (trx64/trx_io.v, the bytes at 0x101A0000 in the
-// app's window cw_*) that the generic core application uses. Written for this project (TREX), no upstream code; the layout is zx_regs.v's and null_regs.v's.
-//   000-003 ID        the core's ID (parameter ID; "DDTM" / "DDTN"), byte 0 first
+// SPDX-License-Identifier: GPL-3.0-or-later
+// EXAMPLE - owned by this core. Copy, rename and change it to what your core needs; it is not part of the host contract.
+//
+// The register block of the example: the bytes at 0x101A0000 in the app's window cw_*, the part of the host's TRX IO block (blocks/common/trx_io.v)
+// that the generic core application uses. The offsets are the ones of app/gateware.toml (TOML A); change both together.
+// What this file fixes: the ID parameter, the geometry parameters GEOM_LINES and PIX_W (the picture's size, 16 bit each; layer2 passes the same
+// numbers as example_pixw's COLS and LINES), four frame buffers (FB_LATEST holds a 2 bit buffer number), no register of the machine besides
+// CTRL, STATUS and INFO, and the reset values of FB_BASE and FB_STRIDE below.
+//   000-003 ID        the core's ID (parameter ID: four ASCII characters, byte 0 first)
 //   004 CAPS 0xC0     b6 page 6 (pixel layer), b7 RGB565 pixel layer: the host's, forwarded below
 //   005 CAPS2 0x02    b1 BUILD is there
 //   006 CONTRACT      the layer-2 contract this core was written for (2)
@@ -9,18 +15,18 @@
 //   020-027 DDR_CAL   the host's DDR2 calibration
 //   035-036 GEOM_LINES  lines of the frame buffer (16 bit)    037-038 PIX_W pixels per line of it (16 bit)
 //   0A0 CTRL     RW   b0 reset hold, b1 halt (Freeze)
-//   0A4 STATUS   R    b0 in reset, b1 held (Freeze); the core's own bits above (b2 busy: a render is on its way)
-//   0A8-0AB INFO R    the core's own 32 bit word (ddt_mandel: {render busy, 3'b0, max iterations}; ddt_novic: the frame counter)
-//   0C0 FB_LATEST R   b7 valid, b1:0 the buffer of the newest complete frame (T119)
+//   0A4 STATUS   R    b0 in reset, b1 held (Freeze); the core's own bits above
+//   0A8-0AB INFO R    the core's own 32 bit word (the example: the frame counter)
+//   0C0 FB_LATEST R   b7 valid, b1:0 the buffer of the newest complete frame
 //   0C1 FRAME_SEQ R   8 bit counter that changes with every complete frame
 //   0C2-0C3 FB_OVERRUNS R   lines that could not be handed to the DDR2 side in time
-//   0C4-0C7 FB_BASE   RW  DDR2 byte address of frame buffer 0 (default 0x01D00000: the REU block of the host, as the C264's, the ZX's)
+//   0C4-0C7 FB_BASE   RW  DDR2 byte address of frame buffer 0 (default 0x01C00000: the REU block of the host)
 //   0C8-0CB FB_STRIDE RW  bytes between the four frame buffers (default 0x00100000)
 //   page 6 (0x6000-0x6FFF)   forwarded to the host's pixel layer (px_we, px_re, px_rdata)
 //   everything else reads 0 and is acknowledged.
 `timescale 1ns / 1ps
-module ddt_regs #(
-    parameter [31:0] ID = 32'h4D544444,         // "DDTM", byte 0 first
+module example_regs #(
+    parameter [31:0] ID = 32'h504D5845,         // "EXMP", byte 0 first
     parameter [15:0] GEOM_LINES = 16'd256,
     parameter [15:0] PIX_W = 16'd352
 ) (
@@ -48,7 +54,7 @@ module ddt_regs #(
     output wire [31:0] fb_base,
     output wire [31:0] fb_stride
 );
-    // >>> generated from cores/ddt_novic/app/gateware.toml (T264 S2): do not edit, `tools/toml_a_gen.py gen` rewrites it
+    // the offsets of app/gateware.toml (TOML A), copied here by hand: a register moved there moves here
     localparam [11:0] R_IDENT_ID = 12'h000;
     localparam [11:0] R_IDENT_CAPS = 12'h004;
     localparam [11:0] R_IDENT_CAPS2 = 12'h005;
@@ -68,9 +74,8 @@ module ddt_regs #(
     localparam [11:0] R_VIDEO_FB_OVERRUNS = 12'h0C2;
     localparam [11:0] R_VIDEO_FB_BASE = 12'h0C4;
     localparam [11:0] R_VIDEO_FB_STRIDE = 12'h0C8;
-    // <<< generated
     reg [7:0]  ctrl_r = 8'h00;
-    reg [31:0] fbb_r = 32'h01D00000, fbs_r = 32'h00100000;
+    reg [31:0] fbb_r = 32'h01C00000, fbs_r = 32'h00100000;
     reg [7:0]  l_a = 8'd0, l_b = 8'd0, l_q = 8'd0, n_a = 8'd0, n_b = 8'd0, n_q = 8'd0;
     reg [15:0] o_a = 16'd0, o_b = 16'd0, o_q = 16'd0;
     reg [31:0] i_a = 32'd0, i_b = 32'd0, i_q = 32'd0;

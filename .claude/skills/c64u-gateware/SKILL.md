@@ -3,12 +3,30 @@ name: c64u-gateware
 description: Working method for FPGA gateware of a TRX64U core (C64U / U64 Elite II, XC7A50T, Vivado 2024.1) - VHDL/Verilog changes in cores/<id>/ and the blocks, routing and timing failures, LUT and block-RAM budget, bitstream entries and pre-releases, board tests over JTAG. Use before changing a core's gateware, before pushing a commit that moves a bitstream key, and when a Vivado run fails.
 ---
 
-> Copy of TRX64U-MultiCore `.claude/skills/fpga-gateware/SKILL.md` (T279 skill 1, T279.1 D12). The source is kept there; this copy is renewed by `tools/sync_from_multicore.py`. Paths below are MultiCore's tree: here the host files are `blocks/host/`, a core is `cores/<id>/` (docs/upstream/layout.md), and there is no private builder (docs/upstream/pipeline.md). The text below is MultiCore's maintainer text and is not rewritten here: DFX partials, `host/layers.txt`, `ci/plan.py`, the builder, the benches (section 6), the CI and release operations (sections 7 and 8), the person it names and the numbered runs are MultiCore's own. Here every core is a large core and the host is no partition.
+> Copy of TRX64U-MultiCore `.claude/skills/fpga-gateware/SKILL.md` (T279 skill 1, T279.1 D12). The source is kept there; this copy is renewed by `tools/sync_from_multicore.py`. Paths below are MultiCore's tree: here the host files are `blocks/host/`, a core is `cores/<id>/` (docs/upstream/layout.md), and there is no private builder (docs/upstream/pipeline.md). The section "Host contract or example" and the two RAM traps at the end of section 3 are this repository's own. The rest is MultiCore's maintainer text and is not rewritten here: DFX partials, `host/layers.txt`, `ci/plan.py`, the builder, the benches (section 6), the CI and release operations (sections 7 and 8), the person it names and the numbered runs are MultiCore's own. Here every core is a large core and the host is no partition.
 
 # FPGA gateware in TRX64U-MultiCore: how we work
 
 Started with the T79 DFX work (2026-10-11/12), carried on through T94-T121 (to 2026-10-23). The machine is the
 evidence: the code, the Vivado reports, the bench output and the board. Comments and prose are third choice.
+
+## Host contract or example (this repository: read this first)
+
+Two kinds of file, and the kind decides what you do with it.
+
+- **The host's contract: do not edit, do not copy.** `blocks/host/`, `blocks/common/`, `blocks/gideon/`, `blocks/icepi/`, `blocks/tools/` (MultiCore's
+  files, changed only in MultiCore; a core that must differ puts a copy in `cores/<id>/override/`), the 247 ports of `layer2`
+  (`blocks/contract/layer2_ports.txt`), the register window `cw_*` at 0x101A0000, the DDR2 ports `c_*`/`e_*`, the halt rule below and the `[video]`
+  rules of the frame buffer (row stride = `[video] w` x 2 bytes for RGB565, rows 16-byte aligned, `nbuf` buffers at `fb_base + n x fb_stride`,
+  `latest`/`seq`: `docs/upstream/core-guide.md`, "The frame buffer the host reads").
+- **The example's own: copy, rename, change.** Everything in `cores/example/` (`layer2_example.v`, `rtl/example_*.v` = register block, frame writer,
+  raster, picture, clock load, `sim/l2/`, `app/`). The picture path and the registers belong to your core; the example shows one way and states
+  its fixed assumptions (352 x 200, 704 bytes a row, four buffers) in the first lines of its RTL files, `layer2_example.v`, `app/desc.toml` and `app/lib/example.cc`. `tools/new_core.py` gives a new core its own
+  renamed copies; change those, never assume a file under `cores/example/` is shared infrastructure.
+- **Halt rule.** Never OR `app_pause` into a halt. It is a gate: `app_pause = gate_frz && !machine_ctl[4]` (`blocks/host/top.v:1289`), 1 on the board
+  the whole time, so the machine is held from power-on. The app's stop already arrives in `c64_halt_req = machine_ctl[3] | (app_stop & app_pause)`
+  (top.v:1293). The halt line is `c64_halt_req | mc_halt_s[1] | machine_ctl[1] | ctrl[1]` (`layer2_example.v`). Only a bench of `layer2_<id>.v` with the
+  host's side of its ports sees this fault (`cores/<id>/sim/l2/l2.sh`; its control with `| app_pause` must fail).
 
 ## 0. The tree and its rules (T94)
 
@@ -68,6 +86,11 @@ series of experiments.
 - Verilog: a signal used before its declaration is an implicit net. Lint with yosys (`-noautowire` / `check -assert`).
 - Holding a register in reset blocks software that writes and polls it: reset once on an edge, do not hold.
 - A partial bitstream reinitialises the core's block RAM: ROMs and RAM start empty; the application writes the ROMs.
+- **A RAM written at a byte part select of variable position builds one bit wide per block RAM**: `mem[a][8*i +: 8] <= d` with `i` not a constant
+  (a GBA core: 163 RAMB18 of 150, its 16 KiB cache alone 128; Vivado then moved other memories to LUT RAM). Write byte enables with constant
+  indices: `for (k = 0; k < 4; k = k + 1) if (be[k]) mem[a][8*k +: 8] <= d[8*k +: 8];`.
+- **A RAM written from both ports is true dual port: at most 36 bits a port at any depth.** A wider word is several RAMs side by side, or one write
+  port.
 
 ## 4. Timing
 

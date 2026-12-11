@@ -1,13 +1,26 @@
-// T168: the picture of a DDT core into a frame buffer in the DDR2 for the host's pixel layer (pix_layer.v): RGB565, 352 x LINES source pixels, 704 bytes a row,
-// four buffers (the layer shows one, the app flips on the frame-done report, the core writes the next buffer in the ring). Written for this project (TREX), no upstream
-// code; it is zx_pixw.v (T119) with the window of a DDT picture: the raster (ddt_dots.v) starts a row at the first pixel after HBlank, the first row is the first line after
-// VBlank ends, a row of 352 pixels is 44 words of 8 pixels, the row stride is 352 units of 16 bits (256 + 64 + 32, no multiplier).
+// SPDX-License-Identifier: GPL-3.0-or-later
+// EXAMPLE - owned by this core. Copy, rename and change it to what your core needs; it is not part of the host contract.
 //
-// Everything on the sys_clk side moves only on `dotst`, so a pause (no pixel enables) stops it too. A completed line goes to the ui_clk side by a toggle; that side
-// reads the word from the line buffer and writes it through the e_ port, one MIG command at a time.
+// The frame writer of the example core: the picture as an RGB565 frame buffer in the DDR2 for the host's pixel layer (blocks/host/pix_layer.v),
+// four buffers (the layer shows one, the app flips on the frame-done report, the core writes the next buffer in the ring). The raster
+// (example_dots.v) starts a row at the first pixel after HBlank, the first row is the first line after VBlank ends.
+//
+// What this file fixes (your core changes them or keeps them knowingly):
+//   - RGB565, 2 bytes a pixel. The host reads a row of `[video] w` x 2 bytes: the row stride written here is COLS x 2 bytes, so COLS has to
+//     be the descriptor's `w` (cores/<id>/app/desc.toml) and the register block's PIX_W. 352 -> 704 bytes a row.
+//   - COLS is a multiple of 8 (a row is whole 16-byte words, so every row starts 16-byte aligned, as the host's layer wants) and at most 504
+//     (the word counter has 6 bits). Any other COLS stops the elaboration: the module `example_pixw_COLS_is_not_supported` does not exist.
+//   - LINES source rows of the picture, at most 1023 (10 bit row counter); two rows of the line buffer (128 words of 16 bytes) hold the row
+//     being collected and the row being written.
+//   - Four buffers, buffer n at fb_base + n x fb_stride (both registers of example_regs.v, set by the app from desc.toml `fb_base`, `fb_stride`).
+//     The buffer is written with 16-byte e_ commands; e_addr counts 16-bit units. The app blanks only the buffers that end below
+//     0x02000000 (docs/upstream/core-guide.md, "The frame buffer the host reads"); keep yours below it.
+//
+// Everything on the sys_clk side moves only on `dotst`, so a pause (no pixel enables) stops it too. A completed line goes to the ui_clk side by a
+// toggle; that side reads the word from the line buffer and writes it through the e_ port, one MIG command at a time.
 `timescale 1ns / 1ps
-module ddt_pixw #(
-    parameter integer COLS = 352,                   // a multiple of 8; the row stride below is fixed to 352
+module example_pixw #(
+    parameter integer COLS = 352,                   // pixels a row: a multiple of 8, 8 to 504; the row stride is COLS x 2 bytes
     parameter integer LINES = 256
 ) (
     input  wire         sys_clk,
@@ -40,6 +53,15 @@ module ddt_pixw #(
     output wire         e_wdf_wren
 );
     localparam integer WORDS = COLS / 8;
+    // the parameter cannot lie: a COLS this writer does not lay out is an elaboration error, not a picture with the wrong stride
+    generate
+        if (COLS < 8 || COLS > 504 || (COLS % 8) != 0) begin : bad_cols
+            example_pixw_COLS_is_not_supported cols_error ();
+        end
+        if (LINES < 1 || LINES > 1023) begin : bad_lines
+            example_pixw_LINES_is_not_supported lines_error ();
+        end
+    endgenerate
     // ------------------------------------------------------------------ sys_clk side
     reg         hb_d = 1'b1, vb_d = 1'b1;
     reg         in_frame = 1'b0;
@@ -142,12 +164,12 @@ module ddt_pixw #(
     reg [1:0]   u_wb = 2'd0;
     reg         u_half = 1'b0;
     // the registers cross from cpu_clk: a value counts when two samples in a row agree
-    reg [31:0]  b_a = 32'd0, b_b = 32'd0, b_q = 32'h01D00000;
+    reg [31:0]  b_a = 32'd0, b_b = 32'd0, b_q = 32'h01C00000;
     reg [31:0]  s_a = 32'd0, s_b = 32'd0, s_q = 32'h00100000;
     reg [26:0]  buf_w = 27'd0;
     localparam U_IDLE = 4'd0, U_BASE = 4'd1, U_RD = 4'd2, U_W1 = 4'd3, U_W2 = 4'd4, U_PUT = 4'd5, U_NEXT = 4'd6;
-    // 16-bit units: a row is 352 (256 + 64 + 32), a word 8
-    wire [26:0] row_w = ({17'd0, u_row} << 8) + ({17'd0, u_row} << 6) + ({17'd0, u_row} << 5);
+    // 16-bit units: a row is COLS units (COLS x 2 bytes, the host's stride), a word 8; the row's offset is taken in U_BASE
+    reg  [26:0] row_w = 27'd0;
     wire [26:0] base_w = b_q[27:1];
     wire [26:0] stride_w = s_q[27:1];
     assign e_wdf_mask = 16'h0000;
@@ -168,6 +190,7 @@ module ddt_pixw #(
             us <= U_BASE;
         end
         U_BASE: begin                                  // buffer base in 16-bit units
+            row_w <= {17'd0, u_row} * COLS;
             buf_w <= base_w + (u_wb == 2'd0 ? 27'd0 : u_wb == 2'd1 ? stride_w : u_wb == 2'd2 ? {stride_w[25:0], 1'b0} : {stride_w[25:0], 1'b0} + stride_w);
             us <= U_RD;
         end

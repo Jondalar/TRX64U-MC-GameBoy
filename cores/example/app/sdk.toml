@@ -1,3 +1,5 @@
+# EXAMPLE - owned by this core. Copy, rename and change it to what your core needs; it is not part of the host contract.
+#
 # TOML B of the example core's app (MultiCore T239.3 D31, D58): what the app is linked from. tools/pack_core.sh links it from the pinned SDK alone
 # (the SDK's tools/app_build.py): the base's archives, the sources the base compiles for the core with the [sizes] below, the blocks the TOML A names,
 # and the core's own library `example` (lib/). The core is described by its record (desc.toml, record 6 of the .cor): no descriptor symbol is

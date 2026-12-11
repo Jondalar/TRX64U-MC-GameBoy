@@ -26,6 +26,28 @@ the merge then needs Vivado (or a published entry: [build-local.md](build-local.
 New keys in `trx64.toml`: upstream never edits your `trx64.toml`. A new key has a default in `tools/trx64cfg.py`; the release notes name
 it. Add it to your file when you want another value.
 
+## Upgrade notes
+
+**`blocks/ddt/` is gone (the release after v0.1.2).** The register block, the frame writer, the raster and the clock load of the example are
+the example's own files now, `cores/example/rtl/example_{regs,pixw,dots,clk_load}.v`, and a core owns its copies. The merge deletes
+`blocks/ddt/` and `tools/build_core.tcl` no longer reads it. A fork core made before this that reads those modules (its `core.toml` `blocks`
+names `ddt`; `layer2_<id>.v` instantiates `ddt_regs`, `ddt_pixw`, `ddt_dots` or `ddt_clk_load`) copies them into its own core **before** it
+takes the merge:
+
+```
+for m in regs pixw dots clk_load; do git show v0.1.2:blocks/ddt/ddt_$m.v > cores/<id>/rtl/ddt_$m.v; done
+```
+
+Then in `cores/<id>/core.toml` drop `"ddt"` from `blocks` and add the four files to `rtl` (`"rtl/ddt_regs.v"`, `"rtl/ddt_pixw.v"`, `"rtl/ddt_dots.v"`,
+`"rtl/ddt_clk_load.v"`), commit, then merge. The copies keep their module names, so the rest of your core does not change; your key moves
+once (the files are now in `cores/<id>/`, not in a block). Two things to know about the old `ddt_pixw.v`: its row stride is fixed to 352 pixels
+(704 bytes) whatever `COLS` is, so a core whose picture is not 352 wide writes rows the host does not read (right picture in the DDR2, noise on
+HDMI). Take `example_pixw.v` of this release instead (its stride follows `COLS`) or fix your copy the same way. And an `app_pause` ORed
+into a machine's halt holds the machine from power-on; see "The halt rule" in [core-guide.md](core-guide.md) and add the layer2 bench
+(`cores/example/sim/l2/`, copy it to `cores/<id>/sim/l2/`).
+
+A core made with `new_core.py` after this release needs nothing: it has its own `rtl/<id>_*.v`.
+
 ## The SDK pin (D7)
 
 The SDK of TRX64U MultiCore (headers, base archives, `descrec.py`, `cor_pack.py`, `app_build.py`, the menu simulator) is not in git.
