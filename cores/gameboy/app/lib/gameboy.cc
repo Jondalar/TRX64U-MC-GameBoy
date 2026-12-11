@@ -23,6 +23,20 @@ namespace {
 
 const LibApi *g_api;
 
+// text into a fixed buffer: `*p` is the next position, the text stays 0-terminated and is cut at the buffer's end (the SDK has no such helper)
+void str_add(char *b, int n, int *p, const char *s)
+{
+    while (*s && *p < n - 1) b[(*p)++] = *s++;
+    if (*p < n) b[*p] = 0;
+}
+void str_hex(char *b, int n, int *p, uint32_t v, int digits)
+{
+    char t[9];
+    for (int i = 0; i < digits && i < 8; i++) t[i] = "0123456789ABCDEF"[(v >> (4 * (digits - 1 - i))) & 15];
+    t[digits < 8 ? digits : 8] = 0;
+    str_add(b, n, p, t);
+}
+
 enum : uint32_t {
     ROM_OFF = 0x000000, RAM_OFF = 0x800000,            // DDR2 window offsets (0x01000000 + off)
     ROM_MAX = 8u << 20, RAM_MAX = 128u << 10, RTC_BYTES = 48,
