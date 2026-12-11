@@ -113,7 +113,9 @@ time, so no header bytes are in the repository) start after the BIOS's intro (ab
   detection on, as the app sets it: the BIOS and the program never select the SRAM window, the first EEPROM write locks the type
   (SAVE_FOUND 0x6C).
 - Save type from the game (`tests.expect` "+detect"): jsmolka's `save/sram` on a cartridge set to EEPROM passes with the detection and
-  fails without it (the control); `save/flash64` with the detection on still passes (a Flash cartridge is never switched).
+  fails without it (the control); `save/flash64` with the detection on still passes (a Flash cartridge is never switched). By hand
+  (2026-12-11, not in `run.sh`: the image is Alex's): Minish Cap (SRAM-patched, EEPROM string) set to EEPROM with the detection creates
+  File 1 ("Saving file...", 2,768 save writes, a 32 KiB file) and, given that file on a fresh machine, lists it again.
 - G10 clock, the gateware's half (`run.sh rtc`, `rtc/make_rtc.py`: the S-3511A's serial protocol through the GPIO port, as games use it;
   `rtc/check_rtc.py`): written 2024-02-28 23:59:56 and 2099-12-31 23:59:56, after 6.02 s the core's port and the program both read
   2024-02-29 00:00:02 (leap day, weekday 3 to 4) and 2000-01-01 00:00:02 (two-digit year 99 to 00, weekday 4 to 5); a frozen clock

@@ -102,7 +102,9 @@ int main(int argc, char** argv) {
     memset(&ddr[save_off], 0xFF, 0x20000);
     if (save_in) {
         std::vector<uint8_t> s = load(save_in);
-        memcpy(&ddr[save_off], s.data(), s.size() < save_bytes ? s.size() : save_bytes);
+        // as the app: a cartridge the detection may turn into SRAM gets its file as far as the SRAM's size
+        const uint32_t cap = detect && (bk_type == 3 || bk_type == 0) && save_bytes < 32768 ? 32768 : save_bytes;
+        memcpy(&ddr[save_off], s.data(), s.size() < cap ? s.size() : cap);
     }
 
     t->run = 0; t->reset = 1; t->has_rtc = rtc; t->bk_type = bk_type; t->bk_size = bk_size; t->bk_auto = bk_auto; t->bk_detect = detect;
