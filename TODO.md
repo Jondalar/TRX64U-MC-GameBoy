@@ -4,7 +4,7 @@ One line per item; details in the specs and the history below.
 
 | # | Item | State |
 |---|---|---|
-| 0 | Example path end to end with both cores as `new_core.py` made them: GitHub pipeline, builder row, pre-release `.cor`, board | pipeline green, pre-releases out; board 2026-12-11: black (halt line), then noise (row stride), both fixed; board test again |
+| 0 | Example path end to end with both cores as `new_core.py` made them: GitHub pipeline, builder row, pre-release `.cor`, board | pipeline green, pre-releases out; board 2026-12-11: black (halt line), then noise (row stride), both fixed; `a1c486f5`: picture and sound good in both, GBA faults in rows 7, 8 |
 | 0.1 | Builder row in `trx64mc-builder` for this repository (the MultiCore session adds it) | done 2026-12-10; host `builder` set |
 | 0.2 | CoreExample audit findings to upstream ([docs/coreexample-audit.md](docs/coreexample-audit.md)) | checked against v0.1.2: all fixed or stated except A6 (partly) and A18 (open); A28-A33 new (2026-12-11); v0.1.3 fixes A29, A32, A33 (merged); A28, A30, A31 open |
 | 1 | `gameboy`: Game Bub vendored + generated, machine on an ideal memory (spec S1, S2, S6) | done 2026-12-10: acid2 pixel-exact, Mooneye baseline |
@@ -13,6 +13,8 @@ One line per item; details in the specs and the history below.
 | 4 | `gameboy`: board session (S12) | open |
 | 5 | `gba`: fit gate G1 | done 2026-12-11: routed at 83.9 % LUT, Alex: go |
 | 6 | `gba`: the rest per spec | built ahead of G1 (2026-12-11, Alex: "bis zum fertigen gba"): machine, memories, app, bench (G5 via jsmolka, G6, G8, G9 buttons, save memory and EEPROM reload, G10 pass); G1/G3 (routed, WNS +0.239 ns, 83.9 % LUT, pre-release gba-fa4da3d5); G4 bench green; G7 bench drawn, references from the board open; G11 open |
+| 7 | `gba` board: Reset and Restart Core do nothing: the host calls the app's `init` / `release` hooks, which are empty (`gba.cc`; the same in CoreExample's `example.cc`; `gameboy`'s `init` reloads the cartridge, untested) | open, Alex 2026-12-11 |
+| 8 | `gba` board: the save memory is never written (Minish Cap: "File 1 corrupted" at start, "Datei konnte nicht erstellt werden"; DDR2 save area all 0xFF, no `.sav`); the EEPROM bench passes | open, 2026-12-11 |
 
 Not built by decision (Alex, 2026-12-10): Super Game Boy, mappers other than MBC1/2/3/5, rewind, cheats, link cable; for `gba` also
 savestates, 2x resolution, shaders, sensors. Untested by decision: the GitHub-fork behaviour of CoreExample (this repository is a copy,
@@ -64,3 +66,6 @@ not a fork: an owner cannot fork his own repository).
   own copy of the template's `ddt_regs.v` (the GBA's former override, reset values as parameters) and `ddt_clk_load.v` into `rtl/`;
   `ddt` left `blocks`. `sim/l2/l2.sh` runs without arguments as `ci/lint.sh core:<id>` calls it (GBA: a wrapper, skips without
   GBA_BIOS); its writer control now sets the core's own writer to rows 352 pixels apart.
+- 2026-12-11: board with the `a1c486f5` cores: picture and sound clean in both (Link's Awakening, Minish Cap); the Game Boy's save
+  file is written. Two GBA faults found (rows 7, 8): Reset and Restart Core do nothing (empty `init` / `release` hooks, read in
+  MultiCore's `hookhost.cc`, `boot.cc`); the EEPROM save never reaches the DDR2 (read over JTAG), cause open.
