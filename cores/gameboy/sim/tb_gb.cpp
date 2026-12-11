@@ -136,15 +136,16 @@ int main(int argc, char** argv) {
         }
         if (getenv("TB_DDR") && ui_cycle < (uint64_t)atoi(getenv("TB_DDR")) && (t->c_en || t->c_rd_valid))
             fprintf(stderr, "u%llu en%d cmd%d addr%07X rdv%d busy%d\n", (unsigned long long)ui_cycle, t->c_en, t->c_cmd, t->c_addr, t->c_rd_valid, t->cache_busy);
-        // the e_ port: a write accepted when e_rdy (busy now and then, as an arbiter would be)
+        // the e_ port: busy one clock in eight, as an arbiter would be; e_rdy is chosen for the coming edge first, so the model takes a
+        // word exactly when the RTL sees it taken
+        lcg = lcg * 1103515245u + 12345u;
+        t->e_rdy = ((lcg >> 16) % 8) != 0;
         if (t->e_en && t->e_rdy) {
             uint32_t off = t->e_addr * 2 - fb_base;
             for (int j = 0; j < 16; j++)
                 if (!(t->e_wdf_mask >> j & 1) && off + j < fb.size()) fb[off + j] = (t->e_wdf_data[j / 4] >> (8 * (j % 4))) & 0xFF;
             fb_writes++;
         }
-        lcg = lcg * 1103515245u + 12345u;
-        t->e_rdy = ((lcg >> 16) % 8) != 0;
         if (t->c_en && t->c_rdy) {
             uint32_t a = t->c_addr;
             if (t->c_cmd == 1) {
