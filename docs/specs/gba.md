@@ -71,7 +71,8 @@ about 25,000 LUT (77 %).
 **Vivado, third run (2026-12-11, commit fa4da3d, entry `bit-gba-c5f1f31fc5304a26`): routed, WNS +0.239 ns, WHS +0.021 ns.**
 27,366 LUT of 32,600 (83.9 %: 26,407 logic, 959 memory), 26,401 flip-flops (40.5 %), block RAM 67.5 of 75 tiles (90 %), 64 of 120
 DSP. The pipeline is green to the pre-release `gba-fa4da3d5` (`gba.cor`). G1 and G3 are met; the LUT share is above the 80 % past
-which, by the MultiCore builds' experience, a change can tip routing.
+which, by the MultiCore builds' experience, a change can tip routing. G1 decided with Alex (2026-12-11): go; MultiCore has fuller
+cores that Vivado still routes.
 
 Bench (`sim/run.sh`, the user's BIOS by `GBA_BIOS`, D7): jsmolka/gba-tests (MIT) on the board's path (`gba_mem` against a DDR2 model,
 `gba_video`, `ddt_pixw`), the result line read from the frame buffer (`check_text.py`); `tests.expect` holds what each program gives.
