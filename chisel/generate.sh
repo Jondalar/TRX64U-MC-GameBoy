@@ -12,7 +12,28 @@ set -euo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
 ROOT="$(cd "$HERE/.." && pwd)"
 GB_HZ=8388600               # the Game Boy's clock: layer2_gameboy.v's MMCM, 100 MHz x 58.5 / 7 / 99.625
-GBA_HZ=16777188             # the Game Boy Advance's clock: layer2_gba.v's MMCM, 100 MHz x 31.625 / 4 / 47.125
+# The Game Boy Advance core's clocks as TrxGba's pacing needs them, read from the MMCMs: the raw clock (cores/gba/rtl/gba_clk.v, from cpu_clk)
+# and the host's audio frames (blocks/host/top.v mmcm_ddr: mclk and cpu_clk from one VCO; 256 mclk per I2S frame, i2s_out.v's 8-bit counter):
+# "<frames per raw clock>@<raw Hz>"
+GBA_CLOCKS="$(python3 -I - "$ROOT/cores/gba/rtl/gba_clk.v" "$ROOT/blocks/host/top.v" <<'PY'
+import re, sys
+from fractions import Fraction as F
+def par(text, name):
+    m = re.findall(r"\.%s\(([0-9.]+)\)" % name, text)
+    if len(m) != 1: sys.exit("generate: %s found %d times" % (name, len(m)))
+    return F(m[0])
+gba = open(sys.argv[1]).read()
+top = open(sys.argv[2]).read()
+end = re.search(r"\)\s*mmcm_ddr\s*\(", top)
+if not end: sys.exit("generate: no mmcm_ddr in blocks/host/top.v")
+ddr = top[top.rindex("MMCME2_BASE", 0, end.start()):end.start()]
+cpu_hz = 1000 / par(ddr, "CLKIN1_PERIOD") * 1000000 * par(ddr, "CLKFBOUT_MULT_F") / par(ddr, "DIVCLK_DIVIDE") / par(ddr, "CLKOUT2_DIVIDE")
+frame_per_cpu = par(ddr, "CLKOUT2_DIVIDE") / (par(ddr, "CLKOUT0_DIVIDE_F") * 256)
+raw_per_cpu = par(gba, "CLKFBOUT_MULT_F") / (par(gba, "DIVCLK_DIVIDE") * par(gba, "CLKOUT0_DIVIDE_F"))
+r = frame_per_cpu / raw_per_cpu
+print("%d/%d@%d" % (r.numerator, r.denominator, round(cpu_hz * raw_per_cpu)))
+PY
+)" || exit 1
 check=0; [ "${1:-}" = "--check" ] && check=1
 
 gen() {   # gen <top> <clock Hz> <prefix> <out>
@@ -20,6 +41,7 @@ gen() {   # gen <top> <clock Hz> <prefix> <out>
   tmp="$(mktemp -d)"
   (cd "$HERE" && ./mill -i --no-build-lock gb.runMain trx.Generate "$top" "$hz" --target-dir="$tmp/v" > "$tmp/mill.log" 2>&1) \
     || { tail -30 "$tmp/mill.log"; echo "generate: mill failed ($top)"; exit 1; }
+  grep -E '^Trx[A-Za-z]+: ' "$tmp/mill.log" || true   # what a top reports of its parameters (TrxGba: the pacing's rate)
   python3 -I - "$tmp/v" "$prefix" "$tmp/out.sv" "$top" <<'PY'
 import os, re, sys
 d, prefix, out, top = sys.argv[1:5]
@@ -54,4 +76,5 @@ PY
 }
 
 gen gameboy "$GB_HZ" gb_ "$ROOT/cores/gameboy/rtl/gamebub_gb.sv"
-gen gba "$GBA_HZ" gba_ "$ROOT/cores/gba/rtl/gamebub_gba.sv"
+echo "generate: gba clocks $GBA_CLOCKS"
+gen gba "$GBA_CLOCKS" gba_ "$ROOT/cores/gba/rtl/gamebub_gba.sv"

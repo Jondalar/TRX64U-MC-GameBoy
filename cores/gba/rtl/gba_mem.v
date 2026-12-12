@@ -2,7 +2,7 @@
 // The Game Boy Advance's outside memories in the DDR2: cartridge ROM (to 32 MiB), EWRAM (256 KiB) and the save memory (to 128 KiB),
 // behind caches in block RAM. Written for this core, after ../../gameboy/rtl/gb_cartmem.v.
 //
-// Machine side (clk, the machine's 16.78 MHz), three ports of Game Bub's machine (chisel/src/trx/TrxGba.scala):
+// Machine side (clk, the raw 18.44 MHz the machine takes its paced clocks from), three ports of Game Bub's machine (chisel/src/trx/TrxGba.scala):
 //  - ROM: the emulated cartridge's PipelineMemoryInterface (lib/mem): a request (rom_en, rom_addr) is taken in a clock with rom_ready
 //    high; its data is valid in the next clock with rom_ready high, which can take the next request. A hit answers in that next clock.
 //    A halfword past `rom_last` (the image's last byte) reads as the low 16 bits of its halfword address (the bus's open value on the

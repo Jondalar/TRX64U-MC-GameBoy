@@ -25,6 +25,10 @@
 //   124 RTC_W      RW  the value RTC_CMD b1 writes into the selected register
 //   128 RTC_CMD    RW  b0 the register (0 date, 1 status and time); W b1 = 1: write RTC_W into it
 //   12C FRAMES     R   pictures the machine finished since power-up
+//   130 LAG_MAX    R   16 bit: the most machine clocks the pacing owed since the machine's reset (TrxGba lagMax; 16383 is its cap)
+//   134 AU_UNDER   R   16 bit: the sound FIFO ran empty while playing (rtl/gba_aufifo.v; once per Freeze and menu, else never)
+//   136 AU_OVER    R   16 bit: a sample found the sound FIFO full and was dropped (never while the pacing holds)
+//   138 AU_LEVEL   R   8 bit: the sample pairs in the sound FIFO now (64 after it filled, 128 at most)
 `timescale 1ns / 1ps
 module gba_regs (
     input  wire         clk,                    // cpu_clk
@@ -51,6 +55,10 @@ module gba_regs (
     input  wire [31:0]  save_writes,
     input  wire [31:0]  frames,
     input  wire [7:0]   save_found,             // other clock: TrxGba saveFound
+    input  wire [13:0]  lag_max,                // other clocks, as the counters: TrxGba lagMax (gba_clk), the sound FIFO's figures (mclk)
+    input  wire [15:0]  au_under,
+    input  wire [15:0]  au_over,
+    input  wire [7:0]   au_level,
     output reg          bios_we = 1'b0,
     output reg  [13:0]  bios_addr = 14'd0,
     output reg  [7:0]   bios_data = 8'd0,
@@ -70,7 +78,9 @@ module gba_regs (
     reg        fl_pend = 1'b0;
     reg [31:0] m_a = 0, m_b = 0, m_q = 0, e_a = 0, e_b = 0, e_q = 0, s_a = 0, s_b = 0, s_q = 0, w_a = 0, w_b = 0, w_q = 0,
                f_a = 0, f_b = 0, f_q = 0, r_a = 0, r_b = 0, r_q = 0;
-    reg [7:0]  d_a = 0, d_b = 0, d_q = 0;
+    reg [7:0]  d_a = 0, d_b = 0, d_q = 0, v_a = 0, v_b = 0, v_q = 0;
+    reg [13:0] l_a = 0, l_b = 0, l_q = 0;
+    reg [15:0] u_a = 0, u_b = 0, u_q = 0, o_a = 0, o_b = 0, o_q = 0;
     reg [7:0]  q = 8'd0;
     assign rdata = q;
     always @(posedge clk) begin
@@ -83,6 +93,10 @@ module gba_regs (
         f_a <= frames;      f_b <= f_a; if (f_a == f_b) f_q <= f_b;
         r_a <= rtc_rd;      r_b <= r_a; if (r_a == r_b) r_q <= r_b;
         d_a <= save_found;  d_b <= d_a; if (d_a == d_b) d_q <= d_b;
+        l_a <= lag_max;     l_b <= l_a; if (l_a == l_b) l_q <= l_b;
+        u_a <= au_under;    u_b <= u_a; if (u_a == u_b) u_q <= u_b;
+        o_a <= au_over;     o_b <= o_a; if (o_a == o_b) o_q <= o_b;
+        v_a <= au_level;    v_b <= v_a; if (v_a == v_b) v_q <= v_b;
         if (bios_we) bios_addr <= bios_addr + 14'd1;
         bios_we <= 1'b0;
         if (we && page0) begin
@@ -151,6 +165,13 @@ module gba_regs (
                     12'h12D: q <= f_q[15:8];
                     12'h12E: q <= f_q[23:16];
                     12'h12F: q <= f_q[31:24];
+                    12'h130: q <= l_q[7:0];
+                    12'h131: q <= {2'd0, l_q[13:8]};
+                    12'h134: q <= u_q[7:0];
+                    12'h135: q <= u_q[15:8];
+                    12'h136: q <= o_q[7:0];
+                    12'h137: q <= o_q[15:8];
+                    12'h138: q <= v_q;
                     default: q <= 8'h00;
                 endcase
             end

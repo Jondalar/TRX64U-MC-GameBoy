@@ -2,7 +2,9 @@
 // Bench top of the Game Boy Advance core: the board's path as layer2_gba.v wires it, on one machine clock and ui_clk. The machine
 // (rtl/gamebub_gba.sv), its BIOS RAM (rtl/gba_bios.v), the outside memories through rtl/gba_mem.v against tb_gba.cpp's DDR2 model
 // (port c_*), the picture through rtl/gba_video.v and rtl/gba_fbw.v into frame buffers in that model (port e_*), the buttons
-// through rtl/gba_pad.v, the sound from the machine's filter chain. Written for this core.
+// through rtl/gba_pad.v, the sound from the machine's filter chain on its own clock as rtl/gba_clk.v's BUFGCE gives it (the clocks after
+// the machine advanced). `clock` is the raw clock; TrxGba's pacing grants the machine its clocks (spec G13). Written for this core.
+// With GBA_AUD_RAW_TEST defined (a control of run.sh pace): the filter on the raw clock, as before the pacing.
 // With IDEAL defined (G4, spec docs/specs/gba.md): no gba_mem; tb_gba.cpp answers every ROM, EWRAM and save access from its DDR2 array
 // in the clock it is asked (the i_* ports), with a cache hit's timing: ROM data in the next clock, EWRAM and save done two clocks after
 // the request shows. The c_ port stays idle.
@@ -25,6 +27,9 @@ module sim_gba (
     input  wire        clock,
     input  wire        reset,
     input  wire        run,
+    input  wire        pace_off,         // TrxGba paceOff: the bench's control of the pacing
+    output wire        pace_tick,
+    output wire [13:0] lag_max,
     input  wire        has_rtc,
     input  wire        bk_auto,
     input  wire        bk_size,
@@ -73,6 +78,15 @@ module sim_gba (
     output wire        enable
 );
     wire m_rst = reset | ~run;
+    // the filter's clock: rtl/gba_clk.v's BUFGCE passes the edge after a clock with aud_ce high, aud_ce the machine's enable a clock later
+    reg  aud_ce = 1'b0, aud_ce_l = 1'b0;
+    always @(posedge clock) aud_ce <= enable;
+    always @(negedge clock) aud_ce_l <= aud_ce;
+`ifdef GBA_AUD_RAW_TEST
+    wire aud_clk = clock;
+`else
+    wire aud_clk = clock & aud_ce_l;
+`endif
     wire k_a, k_b, k_sel, k_start, k_up, k_down, k_left, k_right, k_l, k_r;
     gba_pad pad (
         .clk(clock), .joy1(joy1), .joy2(joy2), .keys(keys), .app(app_pad),
@@ -96,6 +110,7 @@ module sim_gba (
     gba_TrxGba gba (
         .clock(clock), .reset(m_rst),
         .io_run(1'b1),
+        .io_audioClock(aud_clk), .io_paceOff(pace_off), .io_paceTick(pace_tick), .io_lagMax(lag_max),
         .io_cartConfig_hasGyro(1'b0), .io_cartConfig_hasAccel(1'b0), .io_cartConfig_hasRtc(has_rtc), .io_cartConfig_hasRumble(1'b0),
         .io_cartConfig_hasGpio(has_rtc), .io_cartConfig_backupAutodetect(bk_auto), .io_cartConfig_backupSize(bk_size),
         .io_cartConfig_backupType(bk_type), .io_cartConfig_enabled(1'b1),

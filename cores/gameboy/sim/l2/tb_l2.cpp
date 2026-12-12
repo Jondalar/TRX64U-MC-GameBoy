@@ -4,7 +4,8 @@
 // their own top around the machine and never saw layer2; there a halt line held both machines from power-on and the board showed black.
 //
 // What stands in for the host:
-//   - the clocks cpu_clk 100 MHz, ui_clk 75 MHz, sys_clk 31.5 MHz, mclk 12.288 MHz; the core's own clock from l2/unisim.v's MMCM model;
+//   - the clocks cpu_clk 100 MHz, ui_clk 75 MHz, sys_clk 31.5 MHz, mclk 12.2887 MHz (top.v mmcm_ddr) with i2s_out's frame_en every 256
+//     mclk (audio_sample_en, 48,003 Hz); the core's own clock from l2/unisim.v's MMCM model;
 //   - the lines top.v computes from the core's own outputs, again before every evaluation: app_pause = gate_frz & !machine_ctl[4]
 //     (top.v:1289), c64_halt_req = machine_ctl[3] | (app_stop & app_pause) (top.v:1293); machine_ctl = 0 as after power-on (top.v:412,
 //     only JTAG writes it);
@@ -182,8 +183,9 @@ static void sys_pre_edge()
 
 // ---------------------------------------------------------------- time: picoseconds, the next edge of each clock
 static uint64_t now = 0;
-static const uint64_t H_CPU = 5000, H_UI = 6667, H_SYS = 15859, H_MCLK = 40687;
+static const uint64_t H_CPU = 5000, H_UI = 6667, H_SYS = 15859, H_MCLK = 40688;
 static uint64_t n_cpu = H_CPU, n_ui = H_UI, n_sys = H_SYS, n_mclk = H_MCLK;
+static uint32_t mclk_n = 0;          // i2s_out.v: an 8-bit counter of mclk, frame_en registered at 127
 static void step()
 {
     uint64_t tn = n_cpu;
@@ -196,9 +198,11 @@ static void step()
     if (n_cpu == tn) { t->cpu_clk = !t->cpu_clk; n_cpu += H_CPU; }
     if (n_ui == tn) { t->ui_clk = !t->ui_clk; n_ui += H_UI; if (t->ui_clk) ui_cycle++; }
     if (n_sys == tn) { t->sys_clk = !t->sys_clk; n_sys += H_SYS; }
+    const bool mclk_rise = n_mclk == tn && !t->mclk;
     if (n_mclk == tn) { t->mclk = !t->mclk; n_mclk += H_MCLK; }
     now = tn;
     eval();
+    if (mclk_rise) { t->audio_sample_en = (mclk_n & 255) == 127; mclk_n++; eval(); }
 }
 static void run_us(uint64_t us) { const uint64_t end = now + us * 1000000ull; while (now < end) step(); }
 
@@ -351,6 +355,15 @@ int main(int argc, char **argv)
     printf("frame buffers at 0x%08X, 0x%X apart; buffer %u: %zu of %zu words of %u x %u written; %llu e_ writes outside\n", fb_base,
            fb_stride, latest & 3, whole, fb_seen[0].size(), FB_W, FB_H, (unsigned long long)e_outside);
     check(e_outside == 0 && whole == fb_seen[0].size(), "the frames lie where the host's layer reads them (rows of w * 2 bytes)");
+#ifdef CORE_GBA
+    // the sound (rtl/gba_aufifo.v, spec G13): the FIFO filled to half and played since, the host's frames taking the machine's pairs at the
+    // same rate: none missing, none dropped, the level near half (the pacing's debt, at most its cap of about 47 pairs, below it)
+    const uint32_t au_level = rd8(R_GBA_AU_LEVEL), au_under = rd8(R_GBA_AU_UNDER) | rd8(R_GBA_AU_UNDER + 1) << 8;
+    const uint32_t au_over = rd8(R_GBA_AU_OVER) | rd8(R_GBA_AU_OVER + 1) << 8, lag = rd8(R_GBA_LAG_MAX) | rd8(R_GBA_LAG_MAX + 1) << 8;
+    printf("sound FIFO: level %u, %u ran empty, %u dropped; the pacing owed %u machine clocks at most\n", au_level, au_under, au_over, lag);
+    check(au_under == 0 && au_over == 0 && au_level >= 16 && au_level <= 112,
+          "the sound FIFO keeps its level: no pair missing or dropped (gba.au_level, au_under, au_over)");
+#endif
 
     // the window over JTAG (rtl/trx_jrd.v): the words the app reads, one after the other (a word answered before its read is the last
     // one's), and while the app reads the window itself (the port shared, the JTAG reads' acks not the app's)

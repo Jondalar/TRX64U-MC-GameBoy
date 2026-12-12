@@ -297,3 +297,23 @@ size = 0x40
   offset = 0x2C
   width = 32
   dir = "r"
+  [[block.property]]
+  name = "lag_max"
+  offset = 0x30
+  width = 16
+  dir = "r"
+  [[block.property]]
+  name = "au_under"
+  offset = 0x34
+  width = 16
+  dir = "r"
+  [[block.property]]
+  name = "au_over"
+  offset = 0x36
+  width = 16
+  dir = "r"
+  [[block.property]]
+  name = "au_level"
+  offset = 0x38
+  width = 8
+  dir = "r"

@@ -62,8 +62,9 @@ object Rtc {
 }
 
 /// RTC chip: Seiko S-3511A
-class Rtc extends Module {
-  val clockRate = 16 * 1024 * 1024
+// TRX64U edit (chisel/gamebub/FROM): the rate of the clock the module runs on is a parameter (it was 16 x 1024 x 1024 Hz, the machine's):
+// TrxGba runs the cartridge on a faster clock than the machine's and the clock counts seconds of that one.
+class Rtc(val clockRate: Int = 16 * 1024 * 1024) extends Module {
   val io = IO(new Bundle {
     /// Access for emulator
     /// Select first 32-bits or second 32-bits of data.

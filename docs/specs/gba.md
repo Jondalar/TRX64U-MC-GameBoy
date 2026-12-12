@@ -177,6 +177,22 @@ Not yet on the bench: G9's save reload for SRAM and Flash (the same uncached sav
   (the poll's `overlay.goto_screen`, once: an SDK core cannot use `needs_program`, audit A37); the hooks `init` (hold) and `release` (run)
   make Reset restart the game with its save memory. A save of a restored cartridge is registered once the write-back service is there
   (it is not while the start restores, audit A38). Loading progress: open (a file action cannot be a stepped job in SDK 0.6.3, audit A39).
+- **P11 Pace and sound** (Alex, 2026-12-11): a memory that is late holds the whole machine, the sound chip included. On the board the
+  machine stood 0.3 % of the time without sprites, 1-3 % with them (Hyrule in Minish Cap: 50,000 ROM line misses a second, up to 7 % in
+  50 ms windows), so the game ran up to 7 % slow in steps of tens of milliseconds and its music wavered audibly. The raw clock runs at
+  18.44 MHz (`rtl/gba_clk.v`, 9.9 % above the machine's rate, room the last route's WNS of +7.8 ns at 16.78 MHz allowed); TrxGba's pacing
+  grants the machine 1,107,400 of every 1,217,091 raw clocks and lets it take one only while it owes one, so after a hold it catches up
+  at the raw clock's rate (the debt capped at 16,383 machine clocks, about 1 ms; Freeze and the menu are no debt). The audio filter runs
+  on the machine's clocks (a BUFGCE passes the raw clock after each machine clock) and gives 48 kHz of machine time; a FIFO of 128 pairs
+  in mclk (`rtl/gba_aufifo.v`, playing from half full) hands them to the host's I2S frames. The pacing's rate is chosen so that the two
+  rates are equal: the machine runs at 16,778,297 Hz, 64 ppm above 2^24, because the host's frames are 48,003 Hz (both clocks from the
+  board's one crystal; `chisel/generate.sh` reads the factors from the two MMCMs). The cartridge clock counts seconds of the raw clock
+  (a marked edit of Game Bub's `Rtc.scala`). The cartridge sees the bus once per machine clock (a marked edit of `EmulatedCartridge.scala`):
+  Game Bub's controller gives its request address depending on its enable, so in a paced clock without enable the GPIO took another
+  request's address and was released before the machine took its data (the bench's clock program read bits of the ROM, `run.sh rtc`). The registers LAG_MAX, AU_UNDER, AU_OVER and AU_LEVEL (0x130-0x138) show the board's figures.
+  The limit: the machine keeps real time while its holds take less than 9.9 % of its clocks over any stretch longer than the 1 ms debt;
+  the board's worst 50 ms was 7 %. The bench's ROM walk (the ROM read in order, no line used twice) holds it more: the debt reaches the
+  cap and the machine runs slow there, as before the pacing (the sound then loses pairs: the FIFO refills from half after it runs empty).
 
 ## 4. Scenarios
 
@@ -194,6 +210,7 @@ Not yet on the bench: G9's save reload for SRAM and Flash (the same uncached sav
 | G10 | P9 | the GPIO RTC reads the wall clock and advances by the time off | a frozen clock fails |
 | G11 | all | Alex's cartridge files (SRAM, Flash, EEPROM, one with RTC) play on the board, saves survive a restart | hand step, with a photo |
 | G12 | P10 | on the board: a cartridge started with "Persist medium mounts" on is running after the next start of the core; with the slot empty (Eject) the next start opens the menu at Library; Reset restarts the game and keeps its save; the menu shows the icon | hand step, with a photo |
+| G13 | P11 | `run.sh pace`: the pacing grants the machine's rate per raw clock (within 0.02 %), the machine takes no clock more than granted and at most the cap fewer while its memories hold it, the filter gives 48 kHz of machine time; `run.sh l2`: through layer2 with the host's 48,003 Hz frames the sound FIFO fills, plays, and never runs empty nor drops a pair. On the board: AU_UNDER and AU_OVER stay 0 while a game plays (Hyrule), the frames come at 59.73 a second, and Alex hears no wavering | the pacing off and the filter on the raw clock fail `pace`; the filter on the raw clock and a FIFO without reserve fail `l2` |
 
 ## 5. Later (not in v1, by decision)
 

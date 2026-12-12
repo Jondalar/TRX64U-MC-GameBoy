@@ -45,7 +45,7 @@ int main(int argc, char** argv) {
     const char *bios_path = nullptr, *rom_path = nullptr, *out = nullptr, *save_in = nullptr, *save_out = nullptr, *audio_path = nullptr;
     const char* dump = nullptr;
     int frames = 300;
-    bool rtc = false, stats = false, detect = false, pad_test = false, pad_swap = false, rtc_test = false, rtc_set = false;
+    bool rtc = false, stats = false, detect = false, pad_test = false, pad_swap = false, rtc_test = false, rtc_set = false, pace_off = false;
     uint8_t rtc_bytes[8] = {0};
     int bk_type = 0, bk_size = 0, bk_auto = 0;
     uint32_t save_bytes = 0;
@@ -65,6 +65,7 @@ int main(int argc, char** argv) {
         else if (a == "--save-detect") detect = true;
         else if (a == "--pad-test") pad_test = true;
         else if (a == "--pad-swap") pad_swap = true;
+        else if (a == "--pace-off") pace_off = true;
         else if (a == "--rtc-test") rtc_test = true;
         else if (a == "--rtc-set") {
             unsigned v[8];
@@ -159,8 +160,8 @@ int main(int argc, char** argv) {
             }
         }
     };
-    // both clocks: the machine's 16.777 MHz and ui_clk's 75 MHz, in picoseconds
-    const uint64_t m_half = 29802, ui_half = 6667;
+    // both clocks: the raw 18.44 MHz (rtl/gba_clk.v) and ui_clk's 75 MHz, in picoseconds
+    const uint64_t m_half = 27115, ui_half = 6667;
     uint64_t t_m = 0, t_ui = 0;
 #ifdef IDEAL
     // the ideal memories: before the machine's edge, an EWRAM or save access in its second clock is written or read; after it, the ROM
@@ -209,6 +210,7 @@ int main(int argc, char** argv) {
     t->bios_we = 0;
     for (int i = 0; i < 16; i++) tick();
     if (t->cache_busy) { for (int i = 0; i < 20000 && t->cache_busy; i++) tick(); }
+    t->pace_off = pace_off;
     t->reset = 0; t->run = 1;
     uint64_t rtc_at = 0;
     if (rtc_set) {
@@ -223,7 +225,7 @@ int main(int argc, char** argv) {
 
     int frame_no = 0;
     bool last_vb = false, last_au = false, fb_wait = false;
-    uint64_t au_samples = 0;
+    uint64_t au_samples = 0, pace_ticks = 0, m_clocks = 0, au_pulses = 0, pace_cycles = 0;
     uint8_t fb_latest0 = 0;
     uint64_t save_writes = 0;
     const uint64_t limit = (uint64_t)(frames + 30 + (pad_test ? 4 * 30 : 0)) * 280896 * 3;
@@ -254,6 +256,10 @@ int main(int argc, char** argv) {
     while (cycle < limit && !done) {
         tick();
         if (t->stalled) held++;
+        pace_cycles++;
+        if (t->pace_tick) pace_ticks++;
+        if (t->enable) m_clocks++;
+        if (t->au_valid && !last_au) au_pulses++;
         if (t->bk_write) save_writes++;
         if (audio && t->au_valid && !last_au) {
             int16_t s[2] = { (int16_t)t->au_l, (int16_t)t->au_r };
@@ -321,8 +327,12 @@ int main(int argc, char** argv) {
     }
     if (audio) {
         fclose(audio);
-        fprintf(stderr, "tb_gba: audio %llu samples in %llu clocks\n", (unsigned long long)au_samples, (unsigned long long)cycle);
+        fprintf(stderr, "tb_gba: audio %llu samples in %llu machine clocks\n", (unsigned long long)au_samples, (unsigned long long)m_clocks);
     }
+    // the pacing (spec G13; run.sh pace judges it): raw clocks, the clocks it granted, the machine's clocks, the filter's samples, the debt
+    fprintf(stderr, "tb_gba: pace raw %llu granted %llu machine %llu samples %llu lag_max %u held %llu\n", (unsigned long long)pace_cycles,
+            (unsigned long long)pace_ticks, (unsigned long long)m_clocks, (unsigned long long)au_pulses, (unsigned)t->lag_max,
+            (unsigned long long)held);
     const uint8_t save_found = t->save_found;           // before the idle below: run = 0 resets the machine, and the detection with it
     if ((save_found & 0x80) && save_bytes < 32768) save_bytes = 32768;
     if ((save_out && save_bytes) || dump) {

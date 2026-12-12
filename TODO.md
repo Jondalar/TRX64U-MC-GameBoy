@@ -18,8 +18,9 @@ One line per item; details in the specs and the history below.
 | 9 | Both cores: the window readable over JTAG (`trxdbg.sh trx <off>`, `rtl/trx_jrd.v`; Alex's wish, audit A31), off with `features` without "jtag" | built 2026-12-11, l2 bench; board open |
 | 10 | Both cores: the cache clear's busy read 0 right after the CACHE write (it crosses two clocks; the app could start on a half-cleared cache); `{gb,gba}_regs.v` hold it from the write | fixed 2026-12-11, l2 bench (control `flush`) |
 | 11 | Both cores: icons "GB" / "GBA" in MultiCore's logo style (they were the example's colour bars, audit A35) | done 2026-12-11 |
-| 12 | Both cores: mount slot "Cartridge" with "Persist medium mounts"; started with no cartridge the menu opens at Library (F3) (Alex, 2026-12-11; spec P11 / P10) | built 2026-12-11, compiled, lint; CI's emulator round red on the empty-start menu (audit A40); MultiCore fixes A37 in the base (spec to come), until then the open of Library stays and the run is red (Alex, 2026-12-11), `.cor` from the run's `deliver-*`; board open |
+| 12 | Both cores: mount slot "Cartridge" with "Persist medium mounts"; started with no cartridge the menu opens at Library (F3) (Alex, 2026-12-11; spec P11 / P10) | built 2026-12-11, compiled, lint; CI's emulator round red on the empty-start menu (audit A40); MultiCore's A37 fix (T298) is merged into its integration branch 2026-12-11 and comes with a later SDK package; until then the open of Library stays and the run is red (Alex, 2026-12-11), `.cor` from the run's `deliver-*`; board open |
 | 13 | Both cores: progress while a large cartridge loads (Alex, 2026-12-11) | not possible as a file action in SDK 0.6.3 (audit A39); decision open |
+| 14 | `gba`: the sound wavered (Alex, 2026-12-11): memory holds slowed the machine 1-7 % in steps; raw clock 18.44 MHz, pacing with catch-up, filter on machine time, sound FIFO (spec P11, G13) | built 2026-12-11, bench `pace` and `l2`; Vivado and board open |
 
 Not built by decision (Alex, 2026-12-10): Super Game Boy, mappers other than MBC1/2/3/5, rewind, cheats, link cable; for `gba` also
 savestates, 2x resolution, shaders, sensors. Untested by decision: the GitHub-fork behaviour of CoreExample (this repository is a copy,
@@ -90,3 +91,13 @@ not a fork: an owner cannot fork his own repository).
   (from MultiCore's NES pattern, `cores/nes/app/lib/nes.cc:159-179`); the icons "GB" / "GBA" follow MultiCore's
   `tools/core_logos/build.py`. Compiled against SDK 0.6.3 (a misspelt register name fails), `lint core:gameboy` and `core:gba` green.
   Row 13: a file action cannot report progress in SDK 0.6.3 (A39).
+- 2026-12-11: row 14: measured over JTAG (STALLS, FRAMES, the miss counters every 50 ms): the machine stood 0.3 % of the time without
+  sprites, 2.8 % in Minish Cap's Hyrule (50,000 ROM line misses a second, up to 5 % in 20 ms windows, 7 % peaks), 8.7 machine clocks a
+  miss. Every hold stopped the sound chip while the filter ran on, so the music slowed and sped with the scene. The core now runs on an
+  18.44 MHz raw clock and TrxGba grants the machine its 16.78 MHz (1,107,400 / 1,217,091), catching up after a hold; the filter runs on
+  the machine's clocks (BUFGCE) and a 128-pair FIFO in mclk feeds the host. The pacing makes the filter's 48 kHz of machine time equal to
+  the host's 48,003 Hz frames (machine 64 ppm above 2^24). Game Bub's RTC got its clock rate as a parameter (marked edit). The pacing broke the bench's clock
+  program (it read ROM bits in place of the clock's): Game Bub's cartridge edges, GPIO address and GPIO/EEPROM release ran on every raw
+  clock while the controller's address depends on its enable; they now run once per machine clock (marked edit). Bench: `pace`
+  (granted 16,778,297 Hz, taken exactly, filter 48 kHz of machine time; the controls fail), `l2` (the FIFO through layer2).
+

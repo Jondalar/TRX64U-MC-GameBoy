@@ -28,6 +28,9 @@
 #   GBA_BIOS=... cores/gba/sim/run.sh rtc     only the cartridge clock (rtc/): the app's clock arithmetic against Python's datetime, then
 #                                             the clock written at the start, read by a program through the GPIO port after some seconds,
 #                                             across a leap day and a year end; the controls (a frozen clock expected) must fail
+#   GBA_BIOS=... cores/gba/sim/run.sh pace    only the pacing (pace/, G13): the machine takes the clocks the pacing grants at the Game Boy
+#                                             Advance's rate, catches up after its memories held it, the filter gives 48 kHz of machine
+#                                             time; the controls (the pacing off, the filter on the raw clock) must fail
 #   GBA_BIOS=... cores/gba/sim/run.sh l2      only the layer2 bench (../../gameboy/sim/l2/): layer2_gba.v as tools/build_core.sh stages it,
 #                                             with the host's side as top.v gives it on the board, loaded as the app loads; it must run,
 #                                             count frames, publish a frame, hold on Freeze and run on; the control (app_pause in the halt
@@ -117,17 +120,17 @@ if [ "$what" = all ] || [ "$what" = swi ]; then
   if python3 -I "$HERE/swi/check_swi.py" "$CACHE/swi.ppm" --control > /dev/null; then echo "FAIL swi (control): passed"; bad=1
   else echo "ok   swi (control): one expected value changed fails"; fi
 fi
+variant() {                                              # variant NAME DEFINE: a second bench binary in .cache/obj_NAME
+  local o="$CACHE/obj_$1"
+  if [ ! -x "$o/Vsim_gba" ] || [ -n "$(find "$HERE/sim_gba.v" "$HERE/tb_gba.cpp" "$CORE/rtl" "$CORE/rtl/gba_fbw.v" -newer "$o/Vsim_gba" 2>/dev/null)" ]; then
+    verilator --cc --exe --build -O3 --x-assign fast --x-initial fast -Wno-fatal -Wno-lint -Wno-style --top-module sim_gba "-D$2" \
+      -Mdir "$o" "$HERE/sim_gba.v" "$CORE/rtl/gba_pad.v" "$CORE/rtl/gba_bios.v" "$CORE/rtl/gamebub_gba.sv" "$CORE/rtl/gba_mem.v" \
+      "$CORE/rtl/gba_video.v" "$CORE/rtl/gba_fbw.v" "$HERE/tb_gba.cpp" \
+      -CFLAGS "-O2 -D$2" -j "$JOBS" > "$o.log" 2>&1 || { tail -20 "$o.log"; echo "run.sh: the $1 bench does not build"; exit 2; }
+  fi
+}
 if [ "$what" = all ] || [ "$what" = mem ]; then
   # G4: the same programs through the caches and through the ideal memory must leave the same dumps; the stale-line build must not
-  variant() {                                            # variant NAME DEFINE: a second bench binary in .cache/obj_NAME
-    local o="$CACHE/obj_$1"
-    if [ ! -x "$o/Vsim_gba" ] || [ -n "$(find "$HERE/sim_gba.v" "$HERE/tb_gba.cpp" "$CORE/rtl" "$CORE/rtl/gba_fbw.v" -newer "$o/Vsim_gba" 2>/dev/null)" ]; then
-      verilator --cc --exe --build -O3 --x-assign fast --x-initial fast -Wno-fatal -Wno-lint -Wno-style --top-module sim_gba "-D$2" \
-        -Mdir "$o" "$HERE/sim_gba.v" "$CORE/rtl/gba_pad.v" "$CORE/rtl/gba_bios.v" "$CORE/rtl/gamebub_gba.sv" "$CORE/rtl/gba_mem.v" \
-        "$CORE/rtl/gba_video.v" "$CORE/rtl/gba_fbw.v" "$HERE/tb_gba.cpp" \
-        -CFLAGS "-O2 -D$2" -j "$JOBS" > "$o.log" 2>&1 || { tail -20 "$o.log"; echo "run.sh: the $1 bench does not build"; exit 2; }
-    fi
-  }
   variant ideal IDEAL
   variant stale GBA_MEM_STALE_TEST
   same() {                                               # same NAME IMAGE FRAMES SAVE: cached and ideal dumps equal
@@ -188,6 +191,18 @@ if [ "$what" = all ] || [ "$what" = rtc ]; then
     if python3 -I "$HERE/rtc/check_rtc.py" "$CACHE/rtc.log" --frozen > /dev/null; then echo "FAIL clock (control): passed"; bad=1
     else echo "ok   clock (control): a frozen clock fails"; fi
   done
+fi
+if [ "$what" = all ] || [ "$what" = pace ]; then
+  # G13: the pacing and the filter's time (pace/check_pace.py); the controls, the pacing off and the filter on the raw clock, must fail
+  "$obj/Vsim_gba" --bios "$GBA_BIOS" --rom "$CACHE/gba-tests/arm/arm.gba" --frames 12 > "$CACHE/pace.log" 2>&1
+  python3 -I "$HERE/pace/check_pace.py" "$CACHE/pace.log" || bad=1
+  "$obj/Vsim_gba" --bios "$GBA_BIOS" --rom "$CACHE/gba-tests/arm/arm.gba" --frames 12 --pace-off > "$CACHE/pace_off.log" 2>&1
+  if python3 -I "$HERE/pace/check_pace.py" "$CACHE/pace_off.log" > /dev/null; then echo "FAIL pace (control): the pacing off passes"; bad=1
+  else echo "ok   pace (control): the pacing off fails"; fi
+  variant audraw GBA_AUD_RAW_TEST
+  "$CACHE/obj_audraw/Vsim_gba" --bios "$GBA_BIOS" --rom "$CACHE/gba-tests/arm/arm.gba" --frames 12 > "$CACHE/pace_audraw.log" 2>&1
+  if python3 -I "$HERE/pace/check_pace.py" "$CACHE/pace_audraw.log" > /dev/null; then echo "FAIL pace (control): the filter on the raw clock passes"; bad=1
+  else echo "ok   pace (control): the filter on the raw clock fails"; fi
 fi
 if [ "$what" = all ] || [ "$what" = l2 ]; then
   "$HERE/../../gameboy/sim/l2/l2.sh" gba "$CACHE" "$CACHE/gba-tests/arm/arm.gba" "$GBA_BIOS" || bad=1

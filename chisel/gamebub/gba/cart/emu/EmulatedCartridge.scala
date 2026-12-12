@@ -40,7 +40,8 @@ object EmulatedCartridge {
   }
 }
 
-class EmulatedCartridge extends Module {
+// TRX64U edit (chisel/gamebub/FROM): `rtcClockRate`, the rate of the module's clock, which the cartridge clock counts (Rtc.scala)
+class EmulatedCartridge(rtcClockRate: Int = 16 * 1024 * 1024) extends Module {
   val io = IO(new Bundle {
     val config = Input(new EmulatedCartridge.Config)
     val interface = Flipped(new CartridgeInterface)
@@ -77,9 +78,15 @@ class EmulatedCartridge extends Module {
   // True if a non-ROM peripheral in the ROM chip-select (EEPROM or GPIO) is selected (based on address).
   val romPeripheralSelected = WireDefault(false.B)
   // Whether ROM nCS fell this cycle
-  val romSelectNegedge = !io.interface.nCS && RegNext(io.interface.nCS)
-  val readNegedge = !io.interface.nRD && RegNext(io.interface.nRD)
-  val writeNegedge = !io.interface.nWR && RegNext(io.interface.nWR)
+  // TRX64U edit (chisel/gamebub/FROM): the bus is seen once per machine clock (interfaceEnable), here and where the peripherals take
+  // their address and are selected or released below. The controller's request address and write data depend on its enable
+  // combinationally (CartridgeController: "romRequestAddress shouldn't combinatorially depend on `io.enable`"), and TrxGba's pacing
+  // gives clocks without enable: an edge seen in one read another request's address, a release seen in one came before the machine
+  // took the access's data. With the enable high in every clock this is Game Bub's own behaviour.
+  val busEnable = io.interfaceEnable
+  val romSelectNegedge = busEnable && !io.interface.nCS && RegEnable(io.interface.nCS, busEnable)
+  val readNegedge = busEnable && !io.interface.nRD && RegEnable(io.interface.nRD, busEnable)
+  val writeNegedge = busEnable && !io.interface.nWR && RegEnable(io.interface.nWR, busEnable)
 
   /// Whether a cartridge access is in progress
   val regCartActive = RegInit(false.B)
@@ -252,7 +259,7 @@ class EmulatedCartridge extends Module {
         selected := true.B
         logger.debug("Selected eeprom")
       }
-      when (selected && io.interface.nCS) {
+      when (selected && io.interface.nCS && busEnable) {   // TRX64U edit: once per machine clock (see busEnable)
         selected := false.B
       }
 
@@ -292,7 +299,7 @@ class EmulatedCartridge extends Module {
     val addressed = io.interface.reqAddress >= (0xC2 / 2).U && io.interface.reqAddress <= (0xC8 / 2).U
     when (addressed) {
       romPeripheralSelected := true.B
-      when (io.interface.reqStart) {
+      when (io.interface.reqStart && busEnable) {   // TRX64U edit: once per machine clock (see busEnable)
         regAddress := io.interface.reqAddress
       }
     }
@@ -304,7 +311,7 @@ class EmulatedCartridge extends Module {
       logger.debug("Selected gpio")
     }
     when (selected) {
-      when (io.interface.nCS) {
+      when (io.interface.nCS && busEnable) {   // TRX64U edit: once per machine clock (see busEnable)
         selected := false.B
       }
       gpio.io.reqWrite := writeNegedge
@@ -327,7 +334,7 @@ class EmulatedCartridge extends Module {
   }
 
   // RTC, connected to GPIO 0, 1, 2
-  val rtc = Module(new Rtc)
+  val rtc = Module(new Rtc(rtcClockRate))   // TRX64U edit: the clock's rate (see the class)
   rtc.io.emuDataSelect := io.rtcDataSelect
   rtc.io.emuDataIn := io.rtcDataIn
   rtc.io.emuDataWrite := io.rtcDataWrite

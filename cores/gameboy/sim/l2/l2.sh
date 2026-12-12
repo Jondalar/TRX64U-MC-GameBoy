@@ -81,4 +81,10 @@ control jtag_valid rtl/trx_jrd.v "s/^( *assign j_rvalid = )!rd \&\& !busy;/\1!bu
   "JTAG's rvalid high in the clock of the read (the master takes the last word)"
 control jtag_ack rtl/trx_jrd.v "s/^( *assign j_ack = )got;/\11'b0;/" "the JTAG reads' acks left to the app"
 control flush "$regs" "s/busy_s\[1\] \| fl_pend\}/busy_s[1]}/" "the cache's busy read only through its clock crossing"
+if [ "$id" = gba ]; then
+  control aud_raw "layer2_$id.v" "s/^( *always @\(posedge gba_clk\) aud_ce <= )m_enable;/\11'b1;/" \
+    "the sound filter on the raw clock (its samples faster than the host's frames)"
+  control fifo_prime rtl/gba_aufifo.v "s/^( *if \(!playing\) playing <= )level >= HALF;/\1level != 0;/" \
+    "the sound FIFO playing from its first pair (no reserve for the machine's lag)"
+fi
 exit $fails

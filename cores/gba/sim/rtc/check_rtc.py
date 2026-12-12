@@ -1,12 +1,23 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: CERN-OHL-S-2.0
 # G10, the gateware's half (spec docs/specs/gba.md): judges tb_gba --rtc-test's line. The clock was written at the start; after
-# `clocks` machine clocks (2^24 a second) the core's port must show it advanced by that many whole seconds (or one more: the second's
+# `clocks` raw clocks (the cartridge clock counts seconds of the raw clock, ../../rtl/gba_clk.v's rate) the core's port must show it
+# advanced by that many whole seconds (or one more: the second's
 # phase at the write is unknown), with day, month, year (two digits: 99 goes to 00) and weekday carried as the calendar (Python's
 # datetime) says; the program, which read it through the GPIO port in the frame before, must show the same or one second less. The hour's bit 7 (PM) is not checked.
 #   check_rtc.py LOG [--frozen]     --frozen: the control, which expects the clock not to have moved; must fail
 import datetime as dt
+import os
+import re
 import sys
+from fractions import Fraction
+
+
+def raw_hz():
+    # the raw clock as chisel/generate.sh hands it to the cartridge clock: cpu_clk's 100 MHz through gba_clk.v's MMCM, rounded
+    v = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "rtl", "gba_clk.v")).read()
+    f = {n: Fraction(re.search(r"\.%s\(([0-9.]+)\)" % n, v).group(1)) for n in ("CLKFBOUT_MULT_F", "DIVCLK_DIVIDE", "CLKOUT0_DIVIDE_F")}
+    return round(100000000 * f["CLKFBOUT_MULT_F"] / (f["DIVCLK_DIVIDE"] * f["CLKOUT0_DIVIDE_F"]))
 
 
 def unbcd(v):
@@ -37,7 +48,8 @@ def main():
     prog = [int(x, 16) for x in w[22:29]]
     yy0 = unbcd(s[0])
     start = when(s, yy0)
-    k = clocks >> 24
+    hz = raw_hz()
+    k = clocks // hz
     want = [start] if frozen else [start + dt.timedelta(seconds=k), start + dt.timedelta(seconds=k + 1)]
     bad = []
     try:
@@ -59,7 +71,7 @@ def main():
     for b in bad:
         print(f"FAIL clock: {b}")
     if not bad:
-        print(f"ok   clock: {show(s)} + {clocks} clocks ({clocks / 2 ** 24:.2f} s) = {show(reg)}; the program read {show(prog + [0])}")
+        print(f"ok   clock: {show(s)} + {clocks} clocks ({clocks / hz:.2f} s) = {show(reg)}; the program read {show(prog + [0])}")
     sys.exit(1 if bad else 0)
 
 

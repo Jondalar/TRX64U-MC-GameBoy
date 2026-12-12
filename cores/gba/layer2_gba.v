@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // The Game Boy Advance core (docs/specs/gba.md): Game Bub's Game Boy Advance machine (rtl/gamebub_gba.sv, generated from chisel/) on its
-// own 16.78 MHz clock (rtl/gba_clk.v); cartridge ROM, EWRAM and save memory in the DDR2 behind caches on the port c_* (rtl/gba_mem.v);
-// the BIOS, the user's own file, in block RAM (rtl/gba_bios.v); the picture as an RGB565 frame buffer in the DDR2 through the port e_*
-// (rtl/gba_video.v, rtl/gba_fbw.v) for the host's pixel layer; the sound at 48 kHz to the host's audio; the buttons from the app's
+// own 18.44 MHz clock (rtl/gba_clk.v), paced to the Game Boy Advance's 16.78 MHz (TrxGba: it catches up after a memory held it);
+// cartridge ROM, EWRAM and save memory in the DDR2 behind caches on the port c_* (rtl/gba_mem.v); the BIOS, the user's own file, in
+// block RAM (rtl/gba_bios.v); the picture as an RGB565 frame buffer in the DDR2 through the port e_* (rtl/gba_video.v, rtl/gba_fbw.v)
+// for the host's pixel layer; the sound at 48 kHz of machine time through a FIFO (rtl/gba_aufifo.v) to the host's audio; the buttons from the app's
 // USB pad and the C64's joysticks and keys (rtl/gba_pad.v). The app's window: the common registers of rtl/ddt_regs.v (this core's
 // copy: the frame buffers at 0x01C00000, below the ROM) and the core's own (rtl/gba_regs.v). The module has exactly the ports of the
 // contract (blocks/contract/layer2_ports.txt); tools/build_core.sh renames it to `layer2` and builds host and core as one bitstream.
@@ -263,8 +264,11 @@ module layer2_gba (
 );
 
     // ---------------------------------------------------------------- the machine's clock and reset
-    wire gba_clk, gba_locked;
-    gba_clk clkgen (.cpu_clk(cpu_clk), .rst(cpu_rst), .gba_clk(gba_clk), .locked(gba_locked));
+    wire gba_clk, aud_clk, gba_locked;
+    wire m_enable;
+    reg  aud_ce = 1'b0;                         // the clock after the machine advanced: aud_clk passes it (the filter's clock)
+    gba_clk clkgen (.cpu_clk(cpu_clk), .rst(cpu_rst), .aud_ce(aud_ce), .gba_clk(gba_clk), .aud_clk(aud_clk), .locked(gba_locked));
+    always @(posedge gba_clk) aud_ce <= m_enable;
     // CTRL (0x0A0, ddt_regs): b0 reset hold, b1 halt (Freeze). The machine is held in reset until the app sets gba_regs CTRL.run.
     wire [7:0]  ctrl;
     wire        g_run;
@@ -315,11 +319,15 @@ module layer2_gba (
     wire        cache_busy;
     wire [31:0] rom_misses, ew_misses;
     reg  [31:0] save_writes = 32'd0, stalls = 32'd0;
+    wire [13:0] lag_max;
+    wire [15:0] au_under, au_over;
+    wire [7:0]  au_level;
     gba_regs gregs (
         .clk(cpu_clk), .we(cw_we), .re(reg_re), .addr(reg_addr), .wdata(cw_wdata), .rdata(g_rdata),
         .run(g_run), .has_rtc(g_has_rtc), .has_gpio(g_has_gpio), .bk_auto(g_bk_auto), .bk_size(g_bk_size), .bk_type(g_bk_type),
         .bk_detect(g_bk_detect), .save_found(save_found), .pad(g_pad), .rom_last(g_rom_last), .flush_tgl(g_flush_tgl), .cache_busy(cache_busy),
         .rom_misses(rom_misses), .ew_misses(ew_misses), .stalls(stalls), .save_writes(save_writes), .frames(frames),
+        .lag_max(lag_max), .au_under(au_under), .au_over(au_over), .au_level(au_level),
         .bios_we(g_bios_we), .bios_addr(g_bios_addr), .bios_data(g_bios_data),
         .rtc_rd(rtc_rd), .rtc_wr(g_rtc_wr), .rtc_sel(g_rtc_sel), .rtc_we_tgl(g_rtc_we_tgl)
     );
@@ -362,10 +370,11 @@ module layer2_gba (
     wire        bk_en, bk_we, bk_done;
     wire [16:0] bk_addr;
     wire [7:0]  bk_wdata, bk_rdata;
-    wire        m_stalled, m_enable;
+    wire        m_stalled;
     gba_TrxGba gba (
         .clock(gba_clk), .reset(m_rst),
         .io_run(~halt_s[1]),
+        .io_audioClock(aud_clk), .io_paceOff(1'b0), .io_paceTick(), .io_lagMax(lag_max),
         .io_cartConfig_hasGyro(1'b0), .io_cartConfig_hasAccel(1'b0), .io_cartConfig_hasRtc(g_has_rtc), .io_cartConfig_hasRumble(1'b0),
         .io_cartConfig_hasGpio(g_has_gpio), .io_cartConfig_backupAutodetect(g_bk_auto), .io_cartConfig_backupSize(g_bk_size),
         .io_cartConfig_backupType(g_bk_type), .io_cartConfig_enabled(1'b1),
@@ -427,25 +436,27 @@ module layer2_gba (
         .ui_clk(ui_clk), .ui_rst(ui_rst), .e_addr(e_addr), .e_cmd(e_cmd), .e_en(e_en), .e_rdy(e_rdy),
         .e_wdf_data(e_wdf_data), .e_wdf_mask(e_wdf_mask), .e_wdf_wren(e_wdf_wren)
     );
-    // ---------------------------------------------------------------- the sound: 16 bit at 48 kHz of gba_clk to the host's mclk
-    // The filter holds its output between `valid` pulses (about 350 gba_clk) and updates it two clocks after one; the toggle crosses four
-    // clocks after the pulse, so the value mclk takes on the toggle is the new one and stays for the rest of the period.
+    // ---------------------------------------------------------------- the sound: 16 bit at 48 kHz of machine time to the host's mclk
+    // The filter (aud_clk, the machine's clocks) holds its output between `valid` pulses (about 350 machine clocks) and updates it two
+    // clocks after one; the toggle crosses four of its clocks after the pulse, so the value mclk takes on the toggle is the new one and
+    // stays for the rest of the period. In mclk the pairs go through the FIFO the host's frames take them from (rtl/gba_aufifo.v).
     reg  [3:0]  au_d = 4'd0;
     reg         au_tgl = 1'b0;
-    always @(posedge gba_clk) begin
+    always @(posedge aud_clk) begin
         au_d <= {au_d[2:0], au_valid};
         if (au_d[3]) au_tgl <= ~au_tgl;
     end
     (* ASYNC_REG = "TRUE" *) reg [2:0] au_s = 3'd0;
-    reg  signed [23:0] aud_l = 24'sd0, aud_r = 24'sd0;
-    always @(posedge mclk) begin
-        au_s <= {au_s[1:0], au_tgl};
-        if (au_s[2] ^ au_s[1]) begin
-            aud_l <= {au_l, 8'd0};
-            aud_r <= {au_r, 8'd0};
-        end
-        if (mclk_rst) begin aud_l <= 24'sd0; aud_r <= 24'sd0; end
-    end
+    always @(posedge mclk) au_s <= {au_s[1:0], au_tgl};
+    wire [31:0] au_out;
+    wire [7:0]  au_lvl;
+    gba_aufifo #(.AW(7)) aufifo (
+        .clk(mclk), .rst(mclk_rst), .push(au_s[2] ^ au_s[1]), .din({au_l, au_r}), .pop(audio_sample_en),
+        .dout(au_out), .level(au_lvl), .underruns(au_under), .overruns(au_over)
+    );
+    assign au_level = au_lvl;
+    wire signed [23:0] aud_l = {au_out[31:16], 8'd0};
+    wire signed [23:0] aud_r = {au_out[15:0], 8'd0};
     assign audio_l = aud_l;
     assign audio_r = aud_r;
     // ---------------------------------------------------------------- the raster the host's scaler locks to

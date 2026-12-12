@@ -4,7 +4,7 @@
 package trx
 
 import chisel3._
-import chisel3.util.Cat
+import chisel3.util.{Cat, log2Ceil}
 import lib.audio.AudioFilterChain
 import lib.mem.{MemoryInterface, PipelineMemoryInterface}
 import gba._
@@ -12,20 +12,49 @@ import gba.cart.emu.EmulatedCartridge
 import gba.ppu.PpuOutput
 
 /**
- * One clock: the machine's 16.78 MHz (16 x 1024 x 1024 Hz nominal; the cartridge clock counts it). The machine advances while `run` is
- * high and no memory is late: the cartridge (ROM, save) and EWRAM both hold the whole machine (`stalled`), as HandheldGba.scala does.
+ * The raw clock runs faster than the machine (layer2's gba_clk, `rawHz`); a pacing lets the machine take a clock only while it owes one:
+ * every raw clock adds `paceA / paceB` of a machine clock to its credit, every machine clock takes one. A memory that is late holds the
+ * whole machine (`stalled`: the cartridge (ROM, save) and EWRAM, as HandheldGba.scala does); the credit grows meanwhile and the machine
+ * catches up at the raw clock's rate afterwards, so its time keeps step with real time within the credit (`maxCredits` at most: beyond
+ * it a hold is lost time). Without it the machine fell behind by every hold, by 1 to 7 % in 50 ms windows on the board, and its sound
+ * wavered with it (2026-12-11, spec docs/specs/gba.md G13). The machine advances while `run` is high, it owes a clock and no memory is
+ * late; while `run` is low the credit is dropped (Freeze and the menu are no debt).
+ *
+ * The rate: the audio filter runs on the machine's clocks (`audioClock`, the raw clock gated to the clocks after the machine advanced) and
+ * gives `outNum / outDen` samples per machine clock; the host takes one sample per frame of its I2S, `frameNum / frameDen` per raw clock
+ * (both clocks from the board's one crystal, chisel/generate.sh). The machine's rate is set so the two match exactly: the samples never
+ * pile up nor run out in layer2's FIFO. That rate is the Game Boy Advance's 16 x 1024 x 1024 Hz within 0.1 % (64 ppm above it: the host's
+ * frames are 48,003 Hz).
  *
  *  - `biosRom`: a synchronous read, the word one clock after `read` (Bios.scala); the 16 KiB lie outside (layer2's block RAM).
  *  - `ewram`: Game Bub's MemoryInterface, 128 Ki halfwords; `enable` is held until `done`; `dataWrite` only valid while requested.
  *  - `rom`: the emulated cartridge's PipelineMemoryInterface, halfword address of up to 32 MiB.
  *  - `backup`: the save memory, byte address of 128 KiB; the read data must stay until the next request.
- *  - `audio`: the APU's output through Game Bub's own filter chain to 16 bit at 48 kHz, held between the `valid` pulses.
+ *  - `audio`: the APU's output through Game Bub's own filter chain to 16 bit at 48 kHz of machine time, held between the `valid`
+ *    pulses; in `audioClock`'s domain.
  */
-class TrxGba(clockRate: Int) extends Module {
+object TrxGba {
+  /** The Game Boy Advance's clock, 16 x 1024 x 1024 Hz: the audio filter is designed for it, the pacing keeps the machine at it */
+  val machineHz: Int = 16 * 1024 * 1024
+  /** The most machine clocks the pacing owes (about 1 ms): beyond it a hold is lost time */
+  val maxCredits: Int = 16383
+}
+
+/** `frameNum / frameDen`: the host's audio frames per raw clock; `rawHz`: the raw clock (the cartridge clock counts its seconds) */
+class TrxGba(frameNum: Long, frameDen: Long, rawHz: Int) extends Module {
   override def desiredName = "TrxGba"
   val io = IO(new Bundle {
     /** The machine runs (0: held, e.g. Freeze or the menu; the cartridge clock keeps counting) */
     val run = Input(Bool())
+    /** The audio filter's clock: the raw clock passing only the clocks after the machine advanced (layer2: a BUFGCE on `enable` delayed
+     *  by one raw clock), so the filter sees the machine's time */
+    val audioClock = Input(Clock())
+    /** Bench control only: the machine takes every clock it can, as before the pacing (0 on the board) */
+    val paceOff = Input(Bool())
+    /** The pacing granted a machine clock this raw clock (the benches count them) */
+    val paceTick = Output(Bool())
+    /** The most machine clocks the pacing owed since the reset (the board's measure of the catching up) */
+    val lagMax = Output(UInt(log2Ceil(TrxGba.maxCredits + 1).W))
     val cartConfig = Input(new EmulatedCartridge.Config)
     /** The image's size in bytes - 1, as Game Bub's firmware writes it (b24: an image over 16 MiB, for the EEPROM's address decode) */
     val romSize = Input(UInt(25.W))
@@ -58,10 +87,54 @@ class TrxGba(clockRate: Int) extends Module {
   })
 
   val gba = Module(new GBA)
-  val cart = Module(new EmulatedCartridge)
+  val cart = Module(new EmulatedCartridge(rawHz))
+
+  // as HandheldGba.scala: the 10-bit APU output shifted to 16 bit, CIC to ~4 x 48 kHz, FIR, interpolated to 48 kHz, DC blocker; here on
+  // the machine's clocks (audioClock), so it is designed for the machine's rate
+  val audioFilter = withClockAndReset(io.audioClock, reset) {
+    Module(new AudioFilterChain(
+      inputRateHz = TrxGba.machineHz,
+      cicR = (TrxGba.machineHz.toFloat / (4 * 48000)).ceil.toInt,
+      dataBits = 16,
+      outputRateHz = 48000,
+    ))
+  }
+  val audioShift = audioFilter.dataBits - 10
+  audioFilter.io.in(0) := gba.io.apu.left << audioShift
+  audioFilter.io.in(1) := gba.io.apu.right << audioShift
+  io.audio.left := audioFilter.io.out(0)
+  io.audio.right := audioFilter.io.out(1)
+  io.audio.valid := audioFilter.io.valid
+
+  // The pacing's rate: machine clocks per raw clock = (host frames per raw clock) / (filter samples per machine clock); the filter's
+  // output strobe (AudioFilterChain) gives strobeStep samples per strobeModulo clocks.
+  val outNum = BigInt(audioFilter.strobeStep)
+  val outDen = BigInt(audioFilter.strobeModulo)
+  val paceNum = BigInt(frameNum) * outDen
+  val paceDen = BigInt(frameDen) * outNum
+  val paceA = paceNum / paceNum.gcd(paceDen)
+  val paceB = paceDen / paceNum.gcd(paceDen)
+  val machineReal = rawHz.toDouble * paceA.toDouble / paceB.toDouble
+  require(paceA < paceB, s"TrxGba: the machine ($paceA / $paceB of the raw clock) cannot be faster than its raw clock")
+  require(math.abs(machineReal / TrxGba.machineHz - 1) < 1e-3,
+    f"TrxGba: the paced machine runs at $machineReal%.1f Hz, not within 0.1 %% of ${TrxGba.machineHz} Hz")
+  println(f"TrxGba: raw clock $rawHz Hz, machine $paceA / $paceB of it = $machineReal%.1f Hz, sound $outNum / $outDen per machine clock")
+
+  val paceAcc = withReset(false.B) { RegInit(0.U(log2Ceil(paceA + paceB + 1).W)) }
+  val accNext = paceAcc +& paceA.U
+  val tick = accNext >= paceB.U
+  paceAcc := Mux(tick, accNext - paceB.U, accNext)
+  io.paceTick := tick
+  val credits = withReset(false.B) { RegInit(0.U(log2Ceil(TrxGba.maxCredits + 1).W)) }
+  val owed = credits =/= 0.U
 
   val stall = cart.io.stall || gba.io.ewramStall
-  val enable = io.run && !stall
+  val enable = io.run && (owed || io.paceOff) && !stall
+  val creditsNext = credits +& tick.asUInt - (enable && owed).asUInt
+  credits := Mux(!io.run, 0.U, Mux(creditsNext > TrxGba.maxCredits.U, TrxGba.maxCredits.U, creditsNext))
+  val lagMax = RegInit(0.U(log2Ceil(TrxGba.maxCredits + 1).W))
+  when (credits > lagMax) { lagMax := credits }
+  io.lagMax := lagMax
   gba.io.enable := enable
   gba.io.configGBPlayer := false.B
   gba.io.keypad := io.keypad
@@ -119,18 +192,4 @@ class TrxGba(clockRate: Int) extends Module {
 
   io.stalled := stall
   io.enable := enable
-
-  // as HandheldGba.scala: the 10-bit APU output shifted to 16 bit, CIC to ~4 x 48 kHz, FIR, interpolated to 48 kHz, DC blocker
-  val audioFilter = Module(new AudioFilterChain(
-    inputRateHz = clockRate,
-    cicR = (clockRate.toFloat / (4 * 48000)).ceil.toInt,
-    dataBits = 16,
-    outputRateHz = 48000,
-  ))
-  val audioShift = audioFilter.dataBits - 10
-  audioFilter.io.in(0) := gba.io.apu.left << audioShift
-  audioFilter.io.in(1) := gba.io.apu.right << audioShift
-  io.audio.left := audioFilter.io.out(0)
-  io.audio.right := audioFilter.io.out(1)
-  io.audio.valid := audioFilter.io.valid
 }

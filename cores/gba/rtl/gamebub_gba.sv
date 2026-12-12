@@ -16244,7 +16244,7 @@ module gba_Rtc(
   output        io_serialOut
 );
 
-  reg  [23:0] tickCounter_value;
+  reg  [24:0] tickCounter_value;
   reg  [2:0]  regDate_dayOfWeek;
   reg  [1:0]  regDate_dayHi;
   reg  [3:0]  regDate_dayLo;
@@ -16281,7 +16281,7 @@ module gba_Rtc(
   wire [55:0] _GEN_0 = {regBuffer[54:0], io_serialIn};
   wire [4:0]  bcdMonth = {regDate_monthHi, regDate_monthLo};
   wire        _GEN_1 = bcdMonth == 5'h2;
-  wire        tick = &tickCounter_value;
+  wire        tick = tickCounter_value == 25'h1196028;
   wire        _cascade_T = regTime_hourHi == 2'h2;
   wire        _cascade_T_1 = regDate_dayHi == {1'h1, ~_GEN_1};
   wire        _GEN_2 = regTime_secondLo == 4'h9;
@@ -16332,12 +16332,12 @@ module gba_Rtc(
   wire        _GEN_24 = ~(_GEN_11 & _GEN_12) | _GEN_13;
   always @(posedge clock) begin
     if (reset) begin
-      tickCounter_value <= 24'h0;
+      tickCounter_value <= 25'h0;
       regState <= 2'h1;
       regOut <= 1'h1;
     end
     else begin
-      tickCounter_value <= tickCounter_value + 24'h1;
+      tickCounter_value <= tick ? 25'h0 : tickCounter_value + 25'h1;
       if (io_serialSelect) begin
         if (_GEN_19 & _GEN_20 & _GEN_11)
           regState <= 2'h1;
@@ -16636,10 +16636,10 @@ module gba_EmulatedCartridge(
   wire        _backupSram_io_backup_enable;
   wire        _backupSram_io_backup_write;
   wire [7:0]  _backupSram_io_backup_dataWrite;
-  reg         romSelectNegedge_REG;
-  reg         readNegedge_REG;
-  reg         writeNegedge_REG;
-  wire        writeNegedge = ~io_interface_nWR & writeNegedge_REG;
+  reg         romSelectNegedge_r;
+  reg         readNegedge_r;
+  reg         writeNegedge_r;
+  wire        writeNegedge = io_interfaceEnable & ~io_interface_nWR & writeNegedge_r;
   reg         regMemRomBusy;
   reg         regMemRomPending;
   reg  [23:0] regMemRomPendingAddress;
@@ -16679,20 +16679,23 @@ module gba_EmulatedCartridge(
   wire        _GEN_8 = io_config_hasGpio & selected_1;
   assign gpioDataIn_2 = io_config_hasGyro & _gyroSensor_io_serialData;
   assign gpioDataIn_1 = io_config_hasRtc & _gpio_io_pinOut[2] & _rtc_io_serialOut;
-  wire        romSelectNegedge = ~io_interface_nCS & romSelectNegedge_REG;
+  wire        romSelectNegedge =
+    io_interfaceEnable & ~io_interface_nCS & romSelectNegedge_r;
   wire        _GEN_9 = ~_GEN & regMemRomBusy;
   wire        _GEN_10 = regMemRomPending & io_rom_ready;
   wire        _GEN_11 =
     _GEN_0 & io_interface_reqRom & ~romPeripheralSelected & ~io_rom_ready;
   always @(posedge clock) begin
-    romSelectNegedge_REG <= io_interface_nCS;
-    readNegedge_REG <= io_interface_nRD;
-    writeNegedge_REG <= io_interface_nWR;
+    if (io_interfaceEnable) begin
+      romSelectNegedge_r <= io_interface_nCS;
+      readNegedge_r <= io_interface_nRD;
+      writeNegedge_r <= io_interface_nWR;
+    end
     if (_GEN_11)
       regMemRomPendingAddress <= io_interface_reqAddress;
     if (_GEN)
       regMemRomReadData <= io_rom_dataRead;
-    if (addressed_1 & io_interface_reqStart)
+    if (addressed_1 & _GEN_0)
       regAddress <= io_interface_reqAddress[1:0];
     if (reset) begin
       regMemRomBusy <= 1'h0;
@@ -16707,9 +16710,11 @@ module gba_EmulatedCartridge(
           : _GEN_10 | _GEN_9;
       regMemRomPending <= _GEN_11 | ~_GEN_10 & regMemRomPending;
       selected <=
-        ~(selected & io_interface_nCS) & (romSelectNegedge & addressed | selected);
+        ~(selected & io_interface_nCS & io_interfaceEnable)
+        & (romSelectNegedge & addressed | selected);
       selected_1 <=
-        ~(selected_1 & io_interface_nCS) & (romSelectNegedge & addressed_1 | selected_1);
+        ~(selected_1 & io_interface_nCS & io_interfaceEnable)
+        & (romSelectNegedge & addressed_1 | selected_1);
     end
   end // always @(posedge)
   gba_SramBackup backupSram (
@@ -16752,7 +16757,7 @@ module gba_EmulatedCartridge(
     .io_configSize       (io_config_backupSize),
     .io_configAutodetect (io_config_backupAutodetect),
     .io_selected         (~_GEN_7 & _GEN_5 & selected),
-    .io_readPulse        (~io_interface_nRD & readNegedge_REG),
+    .io_readPulse        (io_interfaceEnable & ~io_interface_nRD & readNegedge_r),
     .io_writePulse       (writeNegedge),
     .io_dataRead         (_backupEeprom_io_dataRead),
     .io_dataWrite        (io_interface_ADLoOut[0]),
@@ -17212,7 +17217,7 @@ module gba_RateInterpolator(
   wire        _GEN = state == 3'h0;
   wire        _GEN_0 = io_outEnable & (started | occupancy > 5'h9);
   wire        _GEN_1 = state == 3'h1;
-  wire        _GEN_2 = acc > 13'h2C6;
+  wire        _GEN_2 = acc > 13'h238;
   wire        _GEN_3 = _GEN_2 & occupancy > 5'h4;
   wire        _GEN_4 = _GEN_3 | _GEN_2;
   wire        _GEN_5 = state == 3'h2;
@@ -17345,10 +17350,10 @@ module gba_RateInterpolator(
         state <= casez_tmp_1;
         if (_GEN) begin
           if (_GEN_0)
-            acc <= acc + 13'hB08;
+            acc <= acc + 13'h8D4;
         end
         else if (_GEN_11)
-          acc <= acc - 13'h2C7;
+          acc <= acc - 13'h239;
       end
       occupancy <=
         _GEN_15 ? 5'h0 : occupancy + {4'h0, doWrite} - {4'h0, ~_GEN & _GEN_1 & _GEN_3};
@@ -17366,7 +17371,7 @@ module gba_RateInterpolator(
       if (_GEN | ~_GEN_1 | _GEN_4) begin
       end
       else
-        tFrac <= {3'h0, acc} * 16'h5C;
+        tFrac <= {3'h0, acc} * 16'h73;
       if (_GEN | _GEN_1 | _GEN_5 | ~_GEN_13) begin
       end
       else begin
@@ -17498,8 +17503,8 @@ module gba_AudioFilterChain(
   wire        _cic_0_io_output_valid;
   wire [17:0] _cic_0_io_output_bits;
   reg  [17:0] strobeAcc;
-  wire [18:0] nextStrobeAcc = {1'h0, strobeAcc} + 19'h2C7;
-  wire        strobeFire = nextStrobeAcc > 19'h3CABF;
+  wire [18:0] nextStrobeAcc = {1'h0, strobeAcc} + 19'h239;
+  wire        strobeFire = nextStrobeAcc > 19'h308DF;
   reg  [15:0] regOut_0;
   reg  [15:0] regOut_1;
   always @(posedge clock) begin
@@ -17509,7 +17514,7 @@ module gba_AudioFilterChain(
       regOut_1 <= 16'h0;
     end
     else begin
-      strobeAcc <= strobeFire ? strobeAcc + 18'h3807 : nextStrobeAcc[17:0];
+      strobeAcc <= strobeFire ? strobeAcc + 18'hF959 : nextStrobeAcc[17:0];
       regOut_0 <= _dcBlocker_0_io_out;
       regOut_1 <= _dcBlocker_1_io_out;
     end
@@ -17579,7 +17584,11 @@ module gba_TrxGba(
   input         clock,
                 reset,
                 io_run,
-                io_cartConfig_hasGyro,
+                io_audioClock,
+                io_paceOff,
+  output        io_paceTick,
+  output [13:0] io_lagMax,
+  input         io_cartConfig_hasGyro,
                 io_cartConfig_hasAccel,
                 io_cartConfig_hasRtc,
                 io_cartConfig_hasRumble,
@@ -17657,8 +17666,14 @@ module gba_TrxGba(
   wire [9:0]  _gba_io_apu_left;
   wire [9:0]  _gba_io_apu_right;
   wire        _gba_io_ewramStall;
+  reg  [21:0] paceAcc;
+  wire [22:0] accNext = {1'h0, paceAcc} + 23'h10E5C8;
+  wire        tick = accNext > 23'h129242;
+  reg  [13:0] credits;
+  wire        owed = |credits;
   wire        stall = _cart_io_stall | _gba_io_ewramStall;
-  wire        enable = io_run & ~stall;
+  wire        enable = io_run & (owed | io_paceOff) & ~stall;
+  reg  [13:0] lagMax;
   reg         sramFound;
   reg         eepromFound;
   wire        toSram =
@@ -17667,12 +17682,19 @@ module gba_TrxGba(
   wire        useSram = sramFound | toSram;
   wire [1:0]  useType = useSram ? 2'h1 : io_cartConfig_backupType;
   wire        useSize = ~useSram & io_cartConfig_backupSize;
+  wire [14:0] _creditsNext_T_2 = {1'h0, credits} + {14'h0, tick} - {14'h0, enable & owed};
   always @(posedge clock) begin
+    paceAcc <= tick ? paceAcc - 22'h1AC7B : accNext[21:0];
+    credits <=
+      io_run ? (_creditsNext_T_2[14] ? 14'h3FFF : _creditsNext_T_2[13:0]) : 14'h0;
     if (reset) begin
+      lagMax <= 14'h0;
       sramFound <= 1'h0;
       eepromFound <= 1'h0;
     end
     else begin
+      if (credits > lagMax)
+        lagMax <= credits;
       sramFound <= toSram | sramFound;
       eepromFound <=
         io_saveDetect & ~sramFound & _gba_io_cartridge_reqStart & _gba_io_cartridge_reqRom
@@ -17768,7 +17790,7 @@ module gba_TrxGba(
     .io_stall                   (_cart_io_stall)
   );
   gba_AudioFilterChain audioFilter (
-    .clock    (clock),
+    .clock    (io_audioClock),
     .reset    (reset),
     .io_in_0  ({_gba_io_apu_left, 6'h0}),
     .io_in_1  ({_gba_io_apu_right, 6'h0}),
@@ -17776,6 +17798,8 @@ module gba_TrxGba(
     .io_out_1 (io_audio_right),
     .io_valid (io_audio_valid)
   );
+  assign io_paceTick = tick;
+  assign io_lagMax = lagMax;
   assign io_rom_isWrite = 1'h0;
   assign io_rom_writeStrobe = 2'h0;
   assign io_rom_dataWrite = 16'h0;
