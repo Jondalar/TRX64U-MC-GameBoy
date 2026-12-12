@@ -5,7 +5,7 @@ One line per item; details in the specs and the history below.
 | # | Item | State |
 |---|---|---|
 | 0 | Example path end to end with both cores as `new_core.py` made them: GitHub pipeline, builder row, pre-release `.cor`, board | pipeline green, pre-releases out; board 2026-12-11: black (halt line), then noise (row stride), both fixed; `a1c486f5`: picture and sound good in both, GBA faults in rows 7, 8 |
-| 0.1 | Vivado host | builder row 2026-12-10; since 2026-12-11 host `ephemeral` (Hetzner, Kawari's project and App; secrets set by Alex); first run with a missing key open |
+| 0.1 | Vivado host | builder (row 2026-12-10); `ephemeral` 2026-12-11/12: its first run hung after synthesis (audit A41), back on the builder (Alex) |
 | 0.2 | CoreExample audit findings to upstream ([docs/coreexample-audit.md](docs/coreexample-audit.md)) | checked against v0.1.2: all fixed or stated except A6 (partly) and A18 (open); A28-A33 new (2026-12-11), A34-A39 new (2026-12-11); v0.1.3 fixes A29, A32, A33 (merged); A28, A30, A31 open |
 | 1 | `gameboy`: Game Bub vendored + generated, machine on an ideal memory (spec S1, S2, S6) | done 2026-12-10: acid2 pixel-exact, Mooneye baseline |
 | 2 | `gameboy`: cartridge in DDR2, mappers, picture, sound, input, saves, clock (S3-S10) | routed, S4-S9 pass on the bench (2026-12-11); S10 on the board |
@@ -87,6 +87,9 @@ not a fork: an owner cannot fork his own repository).
   Kawari; the App `trx64-hetzner-vivado` installed on this repository, secrets `HCLOUD_TOKEN` (a token of its own, project
   `gh-trx64-ephemeral`) and `EPH_APP_KEY` (a key of its own) set by Alex, variable `EPH_APP_ID`. The project's 8 dedicated vCPUs are
   shared with TRX64-Ultimate and Kawari: a third server fails while both run (Alex: accepted, builds rarely overlap).
+- 2026-12-12: the first `ephemeral` run (48913588821, ccx23 in nbg1) synthesized in 4 min and then sat idle (CPU 2 %, no disk, no log
+  line) for 75 min; cancelled, the server deleted by the sweep (86 min, EUR 0.28 net). No log of the hang exists (audit A41). Back on
+  the builder (Alex: "Das kostet sonst pro Stunde ein paar Cents"); the App, the secrets and the variable stay.
 - 2026-12-11: rows 7, 11, 12: both apps got the hold/run hooks, the mount slot "Cartridge" and the menu at Library on an empty start
   (from MultiCore's NES pattern, `cores/nes/app/lib/nes.cc:159-179`); the icons "GB" / "GBA" follow MultiCore's
   `tools/core_logos/build.py`. Compiled against SDK 0.6.3 (a misspelt register name fails), `lint core:gameboy` and `core:gba` green.
