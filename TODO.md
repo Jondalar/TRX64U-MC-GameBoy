@@ -18,7 +18,7 @@ One line per item; details in the specs and the history below.
 | 9 | Both cores: the window readable over JTAG (`trxdbg.sh trx <off>`, `rtl/trx_jrd.v`; Alex's wish, audit A31), off with `features` without "jtag" | built 2026-12-11, l2 bench; board open |
 | 10 | Both cores: the cache clear's busy read 0 right after the CACHE write (it crosses two clocks; the app could start on a half-cleared cache); `{gb,gba}_regs.v` hold it from the write | fixed 2026-12-11, l2 bench (control `flush`) |
 | 11 | Both cores: icons "GB" / "GBA" in MultiCore's logo style (they were the example's colour bars, audit A35) | done 2026-12-11 |
-| 12 | Both cores: mount slot "Cartridge" with "Persist medium mounts"; started with no cartridge the menu opens at Library (F3) (Alex, 2026-12-11; spec P11 / P10) | built 2026-12-11; 2026-12-13 SDK `sdk-0.6.3-82e91ea1` (MultiCore's T298): `needs_program` replaces the app's open of Library, compiled, lint; CI's emulator round (A40) open; board open |
+| 12 | Both cores: mount slot "Cartridge" with "Persist medium mounts"; started with no cartridge the menu opens at Library (F3) (Alex, 2026-12-11; spec P11 / P10) | built 2026-12-11; 2026-12-13 SDK `sdk-0.6.3-82e91ea1` (MultiCore's T298): `needs_program` replaces the app's open of Library; CI green with the emulator round (A40), pre-releases `gameboy-e9888f90` / `gba-e9888f90` on the card; board open |
 | 13 | Both cores: progress while a large cartridge loads (Alex, 2026-12-11) | not possible as a file action in SDK 0.6.3 (audit A39); decision open |
 | 14 | `gba`: the sound wavered (Alex, 2026-12-11): memory holds slowed the machine 1-7 % in steps; raw clock 18.44 MHz, pacing with catch-up, filter on machine time, sound FIFO (spec P11, G13) | built 2026-12-11, bench `pace` and `l2`; Vivado and board open |
 
@@ -98,7 +98,8 @@ not a fork: an owner cannot fork his own repository).
   as MultiCore said (audit A42). It carries T298 (the base sets "a program is loaded" from `slot_spec` of a hooks core, SDK api.md
   9.7.14), so both apps name `needs_program` / `program_ext` and the poll's `goto_screen` and notice are gone; a load into the empty slot
   no longer runs the machine itself (the base releases after the operation), a load that replaces a running cartridge does. A39 is not in
-  it (MultiCore: not planned).
+  it (MultiCore: not planned). Run 49101946464 green: the emulator round passes both cores as `program` cores (the first end-to-end
+  proof of T298, told to MultiCore); both pre-releases on the card (SHA-256 read back).
 - 2026-12-11: row 14: measured over JTAG (STALLS, FRAMES, the miss counters every 50 ms): the machine stood 0.3 % of the time without
   sprites, 2.8 % in Minish Cap's Hyrule (50,000 ROM line misses a second, up to 5 % in 20 ms windows, 7 % peaks), 8.7 machine clocks a
   miss. Every hold stopped the sound chip while the filter ran on, so the music slowed and sped with the scene. The core now runs on an

@@ -97,7 +97,7 @@ Read in the unpacked SDK (`.sdk/trx64-sdk-0.6.3/`, source commit 82e91ea1) and b
 |---|---|---|
 | A37 | fixed | `api.md` 9.7.14: a hooks core with `needs_program` is held until its program slot holds a program, the base sets the flag from `slot_spec`; `menusim/coreapp/src/boot.cc:201-231` (`sync_program`), `boot.cc:328-331` (the start waits), `menuctl.cc:634-640` (the menu opens in the browser); both cores use it |
 | A39 | open | not in this SDK (MultiCore: not planned) |
-| A40 | open | the round's `program` kind applies now (`tools/ue2emu_core.py:172`); the CI result is the first end-to-end proof of T298 |
+| A40 | solved with A37 | with `needs_program` the round takes the `program` kind (`tools/ue2emu_core.py:172`): run 49101946464 passes both cores ("waits for a program with its menu open"); the round still has no kind for a running core that opens its menu itself |
 
 ## Where the walk stands (2026-12-10)
 
