@@ -9,8 +9,9 @@
 //   gb.cartridge     state: the cartridge's file name
 //   gb.clock         state: what the cartridge clock (MBC3) did while the C64U was off
 // The mount slot "Cartridge" (desc.toml [mount]; slot_spec, slot_mount, slot_eject): its spec is the file's path, so "Persist medium mounts"
-// mounts it again at the next start. With no cartridge after the start the menu opens at Library (F3). The hooks hold the machine (init) and
-// let it run (release), so Reset restarts the game.
+// mounts it again at the next start. desc.toml's needs_program: the base holds the machine while the slot is empty and opens the menu at
+// Library; a cartridge that arrives in an empty slot is released by the base after the operation (SDK api.md 9.7.14). The hooks hold the
+// machine (init) and let it run (release), so Reset restarts the game.
 // The save file is the common one: the RAM image, for a cartridge with a clock the 48 bytes of VBA-M / BGB behind it (the clock now and its
 // latched copy, five 32-bit words each, then the time of writing as a 64-bit Unix time). Without the wall clock (D11) the clock stood still.
 // Registers: drvtab.h from gateware.toml (DRV_<block>_<property>_ADDR), relative to the core window; the layout is rtl/gb_regs.v's.
@@ -61,8 +62,6 @@ uint32_t g_ram_writes;                                  // RAM_WRITES at the las
 uint8_t g_rtc_now[5], g_rtc_lat[5];                     // the clock at the last poll (the writer runs without the lock)
 bool g_wb;                                              // the save file is registered with the write-back service
 bool g_wb_later;                                        // the write-back service was not there yet (a mount the start restores): the poll registers
-bool g_hinted;
-bool g_started;                                         // the poll saw the start's end (the stored mounts done): the menu opened when no cartridge
 char g_clock_note[80] = "No cartridge clock";
 uint8_t g_buf[32768];
 
@@ -238,8 +237,8 @@ void wb_register()
 }
 bool restoring() { return g_api->ctx && (g_api->ctx->state() & CTX_MEDIA_RESTORING); }
 
-// A cartridge into the machine. While the base restores the stored mounts it holds the machine and releases it later (hook_release): the
-// machine is then not run here.
+// A cartridge into the machine. Run here only when it replaces one that ran: into an empty slot (and while the base restores the stored
+// mounts) the base releases the machine after the operation (hook_release, SDK api.md 9.7.14).
 int load(const char *path, OpOut &o)
 {
     if (!g_api->io || !g_api->fs) return fail(o, "No register window or file service");
@@ -256,6 +255,7 @@ int load(const char *path, OpOut &o)
     // the old cartridge's save goes out before its RAM image is overwritten (setting Auto; Ask and Off drop it, as the base's own media)
     if (g_wb) { g_api->wb->unregister_medium(); g_wb = false; }
     g_wb_later = false;
+    const bool replaces = g_cart.loaded;                         // a cartridge ran: the base does not release again
     wr8(DRV_gb_ctrl_ADDR, 0);                                   // held in reset
     g_cart.loaded = false;
 
@@ -355,7 +355,7 @@ int load(const char *path, OpOut &o)
     g_ram_writes = rd32(DRV_gb_ram_writes_ADDR);
     for (int i = 0; i < 5; i++) { g_rtc_now[i] = rtc_now[i]; g_rtc_lat[i] = rtc_lat[i]; }
     g_rtc_stamp = now_unix();
-    if (!restoring()) wr8(DRV_gb_ctrl_ADDR, cfg | 1);
+    if (replaces && !restoring()) wr8(DRV_gb_ctrl_ADDR, cfg | 1);
 
     wb_register();
     if (g_api->ctx) g_api->ctx->mount_notify("Cartridge");
@@ -370,16 +370,7 @@ int op_load(CoreCtx *, const OpArgs &a, OpOut &o) { return load(a.s(0), o); }
 int op_poll(CoreCtx *, const OpArgs &, OpOut &)
 {
     if (!g_api->io) return OPE_OK;
-    // the start's end (released, the stored mounts done): no cartridge, so the menu opens at Library, once
-    const uint32_t st = g_api->ctx ? g_api->ctx->state() : 0;
-    if (!g_started && (st & CTX_STARTED) && !(st & CTX_MEDIA_RESTORING)) {
-        g_started = true;
-        if (!g_cart.loaded && SVC_HAS(g_api->overlay, goto_screen)) g_api->overlay->goto_screen("F3");
-    }
-    if (!g_cart.loaded) {
-        if (!g_hinted && g_api->ctx) g_hinted = g_api->ctx->notice("Choose a .gb or .gbc file in Library (F3)", true);
-        return OPE_OK;
-    }
+    if (!g_cart.loaded) return OPE_OK;
     if (g_wb_later) wb_register();
     const uint32_t w = rd32(DRV_gb_ram_writes_ADDR);
     const bool changed = w != g_ram_writes;

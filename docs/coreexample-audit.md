@@ -52,6 +52,7 @@ Severity: **S1** blocks the walk or leads to a wrong core, **S2** costs hours or
 | A39 | S2 | `.sdk/trx64-sdk-0.6.3/tools/descrec.py:949-968`, MultiCore `coreapp/src/desc.h:154-166` | A long load has no progress display: only a `[[task]]` or a UI node may be a stepped job (`job = true`, `ctx.job_step`, `ctx.job_progress`); a `[[filetype.action]]`, the "Play" of a cartridge, cannot, and `api->dlg->progress_*` is the application host's bar (MultiCore `appdlg.cc:195-235`). A 16 MiB GBA image loads with the menu frozen and no sign of life (Alex, 2026-12-11); NeoGeo has its bar only because its load is a folder-pick task. Proposed: `job = true` for a file action, or the stepped protocol for every operation the menu runs |
 | A40 | S2 | `tests/coreapp/emu/core_round.sh:16, 129-131`, `tools/ue2emu_core.py:172` | The emulator round knows three kinds of start, `running` (exactly one menu open and one close), `program` (`needs_program`) and `menu_first`. A cartridge core that opens Library itself when it starts with an empty slot, as the NES and SNES do, is `running` to the round and fails it: the console has two opens (its own and the round's key) and one close (run 48859746801, both cores, 2026-12-11). With `needs_program` unusable by an SDK core (A37) such a core cannot be green. Proposed: fix A37 (the base sets `program_loaded` from `slot_spec(0)` for a hooks core); the round then takes it as `program` |
 | A41 | S2 | `.github/workflows/matrix.yml:301-302`, `ci/lane.sh:36-37`, `tools/build_core.sh:83-87` | A hung Vivado on the rented server leaves no log. Run 48913588821 (2026-12-12, ccx23): synthesis finished in 4 min, then the server sat idle (CPU 2 %, no disk writes, no new line in the step log) for 75 min until cancelled. The logs are uploaded only on `failure()`, which a cancel or the job's `timeout-minutes` is not; and the container's `timeout` kills `build_core.sh` before it copies `vivado.log` to `build/<id>/out/`, so even the inner timeout leaves only the stage's log, which is not uploaded. Proposed: upload `build/*/stage/host/build_*/vivado.log` with `if: ${{ !success() }}`, and end Vivado when its log stops growing for some minutes (`vivado_follow.py` already reads it), so a hang fails with its log instead of holding a paid server to the job limit. |
+| A42 | S3 | `sdk.pin:3`, `docs/upstream/updates.md:66-69`, `docs/upstream/layout.md:11`, `ci/lane.sh:60-65` | The guides give a fork no lasting way to take a newer SDK while upstream makes no release: `sdk.pin` is upstream's ("a fork does not touch it"; "a fork gets the new pin with the merge"), and the fork's way, `trx64.toml [sdk] release`, is meant "to try" and leaves `deliver.json` and the release manifest naming `sdk.pin`'s release instead of the SDK the app was linked against (`ci/lane.sh:60-65`, `ci/release.py:67, 76`). MultiCore's answer (2026-12-13): pin in the fork with `tools/sdk_pin.py`, no CoreExample release is planned; done so here (`sdk-0.6.3-82e91ea1`). Proposed: the guides say a fork may move `sdk.pin` with `tools/sdk_pin.py` (a later merge takes upstream's), or `deliver.json` records the SDK that was fetched. |
 ## Upstream's fixes, checked against v0.1.2 (2026-12-10)
 
 Checked by running the tool in a scratch clone of `v0.1.2` or by reading the named file; not taken from the commit messages.
@@ -87,6 +88,16 @@ Checked by reading the named file at `v0.1.3` (`351c032`) and by running `ci/lin
 | A28, A30, A31 | open | not in v0.1.3; A31 is with MultiCore's T279.1 |
 
 A31 built here for both cores, as an offer to upstream (2026-12-11): `cores/{gameboy,gba}/rtl/trx_jrd.v` reads the window for the host's debug master (trxdbg's page at 0x101400, the word at 0x101000), sharing the register blocks' read port in clocks the app leaves free and hiding its acks; `NO_JTAG_DBG` (features without "jtag") takes it out. The l2 bench reads ident and `video.fb_base` over it, alone and beside the app, with two controls.
+
+## MultiCore's SDK `sdk-0.6.3-82e91ea1`, checked 2026-12-13
+
+Read in the unpacked SDK (`.sdk/trx64-sdk-0.6.3/`, source commit 82e91ea1) and built against it here.
+
+| Finding | State | Evidence |
+|---|---|---|
+| A37 | fixed | `api.md` 9.7.14: a hooks core with `needs_program` is held until its program slot holds a program, the base sets the flag from `slot_spec`; `menusim/coreapp/src/boot.cc:201-231` (`sync_program`), `boot.cc:328-331` (the start waits), `menuctl.cc:634-640` (the menu opens in the browser); both cores use it |
+| A39 | open | not in this SDK (MultiCore: not planned) |
+| A40 | open | the round's `program` kind applies now (`tools/ue2emu_core.py:172`); the CI result is the first end-to-end proof of T298 |
 
 ## Where the walk stands (2026-12-10)
 

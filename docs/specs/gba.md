@@ -173,9 +173,10 @@ Not yet on the bench: G9's save reload for SRAM and Flash (the same uncached sav
 - **P9 Cartridge clock.**
 - **P10 Menu and media** (Alex, 2026-12-11): the icon "GBA" in the style of MultiCore's core logos (`logo/make_icon.py`); the mount
   slot "Cartridge" (`app/desc.toml` [mount], the hooks `slot_spec`, `slot_mount`, `slot_eject`): "Persist medium mounts" stores the file's
-  path and mounts it again at the next start, before the machine is released; started with no cartridge, the menu opens at Library (F3)
-  (the poll's `overlay.goto_screen`, once: an SDK core cannot use `needs_program`, audit A37); the hooks `init` (hold) and `release` (run)
-  make Reset restart the game with its save memory. A save of a restored cartridge is registered once the write-back service is there
+  path and mounts it again at the next start, before the machine is released; started with no cartridge, the base holds the machine and
+  opens the menu at Library (`needs_program` in `app/desc.toml`, MultiCore's T298 in SDK `sdk-0.6.3-82e91ea1`, audit A37): a cartridge
+  that arrives in the empty slot is released by the base after the operation, one that replaces a running cartridge by the app; the hooks
+  `init` (hold) and `release` (run) make Reset restart the game with its save memory. A save of a restored cartridge is registered once the write-back service is there
   (it is not while the start restores, audit A38). Loading progress: open (a file action cannot be a stepped job in SDK 0.6.3, audit A39).
 - **P11 Pace and sound** (Alex, 2026-12-11): a memory that is late holds the whole machine, the sound chip included. On the board the
   machine stood 0.3 % of the time without sprites, 1-3 % with them (Hyrule in Minish Cap: 50,000 ROM line misses a second, up to 7 % in
