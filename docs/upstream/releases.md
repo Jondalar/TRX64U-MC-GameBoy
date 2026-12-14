@@ -17,7 +17,7 @@ Its files:
 | File | Content |
 |---|---|
 | `<id>.cor` | the core: bitstream, app, menu record, icon (`cor_pack.py check` passed in the core lane) |
-| `manifest.json` | `version` (x.y.z: the tag's, else `core.toml`'s), `cor_version`, `core`, `name`, `commit`, `ref`, `source`, `tag`, `files` (SHA-256 and size of each), `bitstream` (entry, its release, the bitstream's SHA-256), `sdk` (the pin) |
+| `manifest.json` | `version` (the `.cor`'s own, see below), `core`, `name`, `commit`, `ref`, `source`, `tag`, `files` (SHA-256 and size of each), `bitstream` (entry, its release, the bitstream's SHA-256), `sdk` (the pin) |
 | `registry-entry.json` | the registry entry of the `.cor` ([registry.md](registry.md)); its SHA-256 and size are the `.cor`'s |
 | `SHA256SUMS` | every other file |
 
@@ -28,7 +28,7 @@ A release is made as a draft, filled one file at a time, each upload's digest co
 (`ci/ghrel.py`). A half-made release is never public. A published release is immutable: the same files again are a no-op, other files
 are an error.
 
-The `.cor`'s own version: `x.y.z` on a tag, `x.y.z-dev+<sha8>` otherwise (`ci/lib.sh` `cor_version`).
+The `.cor`'s own version: `x.y.z` on a tag, `x.y.z-dev+<sha8>` otherwise (`ci/lib.sh` `cor_version`); `manifest.json` `version` is the same text. A fork bumps `core.toml` `version` to the next one after each release, so the dev builds sort above it; the tag `v<x.y.z>` gives the release version.
 
 ## Bitstream entries
 

@@ -8,7 +8,7 @@
     python3 ci/release.py cleanup               deletes the pre-releases <prefix><id>-<sha8> of each core but the newest
                                                 [releases] keep_prereleases (release and tag); a tag release and a bitstream entry are kept
 
-The tag is <prefix><id>-<sha8>; a tag v<x.y.z> gives <prefix><id>-v<x.y.z>. manifest.json: "version" (x.y.z: the tag's, else core.toml's),
+The tag is <prefix><id>-<sha8>; a tag v<x.y.z> gives <prefix><id>-v<x.y.z>. manifest.json: "version" (the .cor's own: x.y.z on a tag, else x.y.z-dev+<sha8> of core.toml's version),
 core, name, commit, ref, source repository, tag, every file with its SHA-256 and size, the bitstream entry and the SDK. The releases repository
 is [releases] repository (empty: this one; another one needs BUILDS_TOKEN). env: GITHUB_SHA, GITHUB_REF_NAME, GITHUB_REF_TYPE,
 GITHUB_REPOSITORY, the token.
@@ -53,7 +53,7 @@ def prerelease(dirs):
         if dj["commit"] != sha:
             die("%s was built from %s, this run is %s" % (d, dj["commit"][:8], sha[:8]))
         tag = "%s%s-%s" % (prefix, cid, "v" + tv.group(1) if tv else sha[:8])
-        version = tv.group(1) if tv else trx64cfg.core(cid)["version"]
+        version = dj["version"]
         with tempfile.TemporaryDirectory() as td:
             cor = os.path.join(td, cid + ".cor")
             shutil.copy(os.path.join(d, cid + ".cor"), cor)
@@ -63,7 +63,7 @@ def prerelease(dirs):
                 if r.returncode != 0:
                     die("tools/registry_entry.py %s failed" % args[0])
             files = {cid + ".cor": cor, "registry-entry.json": ent}
-            man = {"version": version, "cor_version": dj["version"], "core": cid, "name": dj["name"], "commit": sha, "ref": ref,
+            man = {"version": version, "core": cid, "name": dj["name"], "commit": sha, "ref": ref,
                    "source": src, "tag": tag, "bitstream": dj["bitstream"], "sdk": dj["sdk"],
                    "files": {n: {"sha256": ghrel.sha256_file(p), "size": os.path.getsize(p)} for n, p in sorted(files.items())}}
             mp = os.path.join(td, "manifest.json")

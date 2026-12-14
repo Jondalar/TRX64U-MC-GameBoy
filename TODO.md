@@ -6,7 +6,7 @@ One line per item; details in the specs and the history below.
 |---|---|---|
 | 0 | Example path end to end with both cores as `new_core.py` made them: GitHub pipeline, builder row, pre-release `.cor`, board | pipeline green, pre-releases out; board 2026-12-11: black (halt line), then noise (row stride), both fixed; `a1c486f5`: picture and sound good in both, GBA faults in rows 7, 8 |
 | 0.1 | Vivado host | builder (row 2026-12-10); `ephemeral` 2026-12-11/12: its first run hung after synthesis (audit A41), back on the builder (Alex) |
-| 0.2 | CoreExample audit findings to upstream ([docs/coreexample-audit.md](docs/coreexample-audit.md)) | checked against v0.1.2: all fixed or stated except A6 (partly) and A18 (open); A28-A33 new (2026-12-11), A34-A39 new (2026-12-11); v0.1.3 fixes A29, A32, A33 (merged); A28, A30, A31 open |
+| 0.2 | CoreExample audit findings to upstream ([docs/coreexample-audit.md](docs/coreexample-audit.md)) | checked against v0.1.2: all fixed or stated except A6 (partly) and A18 (open); A28-A33 new (2026-12-11), A34-A39 new (2026-12-11), A43, A44 new (2026-12-14); v0.1.3 fixes A29, A32, A33 (merged); A28, A30, A31 open |
 | 1 | `gameboy`: Game Bub vendored + generated, machine on an ideal memory (spec S1, S2, S6) | done 2026-12-10: acid2 pixel-exact, Mooneye baseline |
 | 2 | `gameboy`: cartridge in DDR2, mappers, picture, sound, input, saves, clock (S3-S10) | routed, S4-S9 pass on the bench (2026-12-11); S10 on the board |
 | 3 | `gameboy`: savestates (S11) | open |
@@ -19,8 +19,10 @@ One line per item; details in the specs and the history below.
 | 10 | Both cores: the cache clear's busy read 0 right after the CACHE write (it crosses two clocks; the app could start on a half-cleared cache); `{gb,gba}_regs.v` hold it from the write | fixed 2026-12-11, l2 bench (control `flush`) |
 | 11 | Both cores: icons "GB" / "GBA" in MultiCore's logo style (they were the example's colour bars, audit A35) | done 2026-12-11 |
 | 12 | Both cores: mount slot "Cartridge" with "Persist medium mounts"; started with no cartridge the menu opens at Library (F3) (Alex, 2026-12-11; spec P11 / P10) | built 2026-12-11; 2026-12-13 SDK `sdk-0.6.3-82e91ea1` (MultiCore's T298): `needs_program` replaces the app's open of Library; CI green with the emulator round (A40), pre-releases `gameboy-e9888f90` / `gba-e9888f90` on the card; board open |
-| 13 | Both cores: progress while a large cartridge loads (Alex, 2026-12-11) | not possible as a file action in SDK 0.6.3 (audit A39); decision open |
+| 13 | Both cores: progress while a large cartridge loads (Alex, 2026-12-11) | not possible as a file action in SDK 0.6.3 (audit A39); MultiCore T312 (PROPOSED 2026-12-14, Alex: after release 0.3.3). The 70 s of Minish Cap are the base's SD read (~240 KB/s, MultiCore T297 D13) |
 | 14 | `gba`: the sound wavered (Alex, 2026-12-11): memory holds slowed the machine 1-7 % in steps; raw clock 18.44 MHz, pacing with catch-up, filter on machine time, sound FIFO (spec P11, G13) | built 2026-12-11, bench `pace` and `l2`; Vivado on the builder 2026-12-12 (clk0 +3.36 ns, 85.2 % LUT); board open |
+| 15 | Both cores: SemVer on every build: `manifest.json` `version` is the `.cor`'s own (`x.y.z-dev+<sha8>`, `x.y.z` on a tag `v<x.y.z>`); after each release `core.toml` `version` moves to the next one (MultiCore, Alex 2026-12-14; audit A43) | built 2026-12-14 (branch `semver`); `core.toml` 0.1.0 is the next release (no tag yet) |
+| 16 | Registry entries through MultiCore's reusable workflow `publish-entry.yml` in `trx64-mc/registry` (T239.4.5) | waiting for the workflow; the own step built 2026-12-14 is parked unpushed (branch `registry-app`, MultiCore's change of plan, audit A44) |
 
 Not built by decision (Alex, 2026-12-10): Super Game Boy, mappers other than MBC1/2/3/5, rewind, cheats, link cable; for `gba` also
 savestates, 2x resolution, shaders, sensors. Untested by decision: the GitHub-fork behaviour of CoreExample (this repository is a copy,
@@ -109,4 +111,10 @@ not a fork: an owner cannot fork his own repository).
   program (it read ROM bits in place of the clock's): Game Bub's cartridge edges, GPIO address and GPIO/EEPROM release ran on every raw
   clock while the controller's address depends on its enable; they now run once per machine clock (marked edit). Bench: `pace`
   (granted 16,778,297 Hz, taken exactly, filter 48 kHz of machine time; the controls fail), `l2` (the FIFO through layer2).
-
+- 2026-12-14: row 13: the 70 s Minish Cap waits at "Starting the core" are the base's SD read: 16 MiB at the 240 KB/s MultiCore
+  measured in T297 D13 (SPI at 12.5 MHz, one CMD17 per 512-byte sector, `host-app/software/io/sd_card/sd_card.cc:266-301`); the progress
+  is MultiCore's T312 (PROPOSED, Alex confirmed it there). Row 15: `manifest.json` said `"version": "0.1.0"` on main pre-releases
+  (`gba-e9888f90`) while the `.cor` said `0.1.0-dev+e9888f90`; `ci/release.py` now writes the `.cor`'s own, CoreExample's fix of branch
+  `semver` (trx64-mc/core-example) taken word for word (A43). Row 16: the registry step through the organization's app was built
+  (54 test checks green on the Mac) and stopped before any push: MultiCore moves publishing into one reusable workflow of the registry
+  (Alex: "stop the others"); the branch `registry-app` stays local until Alex decides (A44).
