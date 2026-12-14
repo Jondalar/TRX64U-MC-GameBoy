@@ -127,6 +127,7 @@ jobs:
   # published) to the registry's one publish workflow, pinned to a commit (the workflow checks out its own code at that commit). It reads
   # each .cor, signs the entries with REGISTRY_SSH_KEY and opens the pull requests through the organization's app trx64-mc-publisher
   # (variable REGISTRY_APP_ID, secret REGISTRY_APP_KEY). Secrets by name: `secrets: inherit` does not reach a workflow of another owner.
+  # The registry takes full releases only (MultiCore T239.4.5 D15): ci/release.py publishes a tag v<x.y.z> as one.
   # Both cores are "experimental" (no `maintained:`).
   registry:
     name: Registry entries (trx64-mc/registry publish-entry.yml)
@@ -134,7 +135,7 @@ jobs:
     if: ${{ !cancelled() && needs.prerelease.result == 'success' && startsWith(github.ref, 'refs/tags/v') }}
     permissions:
       contents: read
-    uses: trx64-mc/registry/.github/workflows/publish-entry.yml@5663938db2bca7f919bdd478a17dfcc7d7abed52
+    uses: trx64-mc/registry/.github/workflows/publish-entry.yml@d7420ea10abfd76618462859371049f34ea980a4
     with:
       release: ${{ needs.prerelease.outputs.tags }}
       maintainer: Jondalar

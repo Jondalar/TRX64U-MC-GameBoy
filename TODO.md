@@ -6,7 +6,7 @@ One line per item; details in the specs and the history below.
 |---|---|---|
 | 0 | Example path end to end with both cores as `new_core.py` made them: GitHub pipeline, builder row, pre-release `.cor`, board | pipeline green, pre-releases out; board 2026-12-11: black (halt line), then noise (row stride), both fixed; `a1c486f5`: picture and sound good in both, GBA faults in rows 7, 8 |
 | 0.1 | Vivado host | builder (row 2026-12-10); `ephemeral` 2026-12-11/12: its first run hung after synthesis (audit A41), back on the builder (Alex) |
-| 0.2 | CoreExample audit findings to upstream ([docs/coreexample-audit.md](docs/coreexample-audit.md)) | checked against v0.1.2: all fixed or stated except A6 (partly) and A18 (open); A28-A33 new (2026-12-11), A34-A39 new (2026-12-11), A43-A45 new (2026-12-14); v0.1.3 fixes A29, A32, A33 (merged); A28, A30, A31 open |
+| 0.2 | CoreExample audit findings to upstream ([docs/coreexample-audit.md](docs/coreexample-audit.md)) | checked against v0.1.2: all fixed or stated except A6 (partly) and A18 (open); A28-A33 new (2026-12-11), A34-A39 new (2026-12-11), A43-A46 new (2026-12-14); v0.1.3 fixes A29, A32, A33 (merged); A28, A30, A31 open |
 | 1 | `gameboy`: Game Bub vendored + generated, machine on an ideal memory (spec S1, S2, S6) | done 2026-12-10: acid2 pixel-exact, Mooneye baseline |
 | 2 | `gameboy`: cartridge in DDR2, mappers, picture, sound, input, saves, clock (S3-S10) | routed, S4-S9 pass on the bench (2026-12-11); S10 on the board |
 | 3 | `gameboy`: savestates (S11) | open |
@@ -22,7 +22,7 @@ One line per item; details in the specs and the history below.
 | 13 | Both cores: progress while a large cartridge loads (Alex, 2026-12-11) | not possible as a file action in SDK 0.6.3 (audit A39); MultiCore T312 (PROPOSED 2026-12-14, Alex: after release 0.3.3). The 70 s of Minish Cap are the base's SD read (~240 KB/s, MultiCore T297 D13) |
 | 14 | `gba`: the sound wavered (Alex, 2026-12-11): memory holds slowed the machine 1-7 % in steps; raw clock 18.44 MHz, pacing with catch-up, filter on machine time, sound FIFO (spec P11, G13) | built 2026-12-11, bench `pace` and `l2`; Vivado on the builder 2026-12-12 (clk0 +3.36 ns, 85.2 % LUT); board open |
 | 15 | Both cores: SemVer on every build: `manifest.json` `version` is the `.cor`'s own (`x.y.z-dev+<sha8>`, `x.y.z` on a tag `v<x.y.z>`); after each release `core.toml` `version` moves to the next one (MultiCore, Alex 2026-12-14; audit A43) | built 2026-12-14 (branch `semver`, merged); released v0.2.0 2026-12-14 (Alex: not v0.1.0, whose name CoreExample's tags v0.1.0-v0.1.3 in this history hold, audit A45); `core.toml` 0.2.1 is the next |
-| 16 | Registry entries through MultiCore's reusable workflow `publish-entry.yml` in `trx64-mc/registry` (T239.4.5) | built 2026-12-14: pipeline job `registry` calls it for a tag v<x.y.z> (pinned `5663938d`), both cores experimental; proven with v0.2.0: registry PR #8 (`gameboy` 0.2.0, `gba` 0.2.0, signed, opened by the app) merged by the registry's own checks. The own step built before is parked unpushed (local branch `registry-app`, audit A44) |
+| 16 | Registry entries through MultiCore's reusable workflow `publish-entry.yml` in `trx64-mc/registry` (T239.4.5) | built 2026-12-14: pipeline job `registry` calls it for a tag v<x.y.z> (pinned `d7420ea1`: full releases only, Alex), both cores experimental; proven with v0.2.0: registry PR #8 (`gameboy` 0.2.0, `gba` 0.2.0, signed, opened by the app) merged by the registry's own checks. The own step built before is parked unpushed (local branch `registry-app`, audit A44) |
 
 Not built by decision (Alex, 2026-12-10): Super Game Boy, mappers other than MBC1/2/3/5, rewind, cheats, link cable; for `gba` also
 savestates, 2x resolution, shaders, sensors. Untested by decision: the GitHub-fork behaviour of CoreExample (this repository is a copy,
@@ -129,3 +129,7 @@ not a fork: an owner cannot fork his own repository).
 - 2026-12-14: release v0.2.0 (tag on `93387e2`, run 49393768158 green): releases `gameboy-v0.2.0` and `gba-v0.2.0` (both 0.2.0, published
   as GitHub pre-releases by `ci/release.py`); the registry workflow opened trx64-mc/registry PR #8 as `trx64-mc-publisher[bot]`, the four
   files signed, and the registry merged it (check, decide, merge green). `core.toml` of both cores to 0.2.1, the next release.
+- 2026-12-14: row 16: Alex: "In die registry gehen nur releases. Kein pre Zeugs." `gameboy-v0.2.0` and `gba-v0.2.0` turned into full
+  releases (assets unchanged, the registry's sha256 still theirs); `ci/release.py` publishes a tag v<x.y.z> as a full release
+  (CoreExample's commit 200ab09 taken word for word, audit A46); the registry refuses pre-releases and drafts since `d7420ea1`, the pin of
+  the job `registry` now.

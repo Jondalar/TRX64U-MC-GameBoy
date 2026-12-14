@@ -4,8 +4,9 @@ A fork publishes into its own GitHub releases. Nothing goes to a shared reposito
 
 ## The pre-release of a core
 
-A push to a branch of `[releases] publish_refs` (default `main`) or of a tag `v<x.y.z>` makes, after a green matrix, one pre-release per
-core (`ci/release.py prerelease`):
+A push to a branch of `[releases] publish_refs` (default `main`) or of a tag `v<x.y.z>` makes, after a green matrix, one release per
+core (`ci/release.py prerelease`): a pre-release for a branch, a full release for a tag `v<x.y.z>` (the registry takes full releases only,
+MultiCore T239.4.5 D15):
 
 | Tag | When |
 |---|---|

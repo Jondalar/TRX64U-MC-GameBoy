@@ -71,11 +71,12 @@ def prerelease(dirs):
                 json.dump(man, f, indent=2, sort_keys=True)
                 f.write("\n")
             files["manifest.json"] = mp
-            body = ("Pre-release of core `%s` (%s %s) from commit `%s` of %s, made by its pipeline: %s.cor, manifest.json, "
+            body = ("%s of core `%s` (%s %s) from commit `%s` of %s, made by its pipeline: %s.cor, manifest.json, "
                     "registry-entry.json, SHA256SUMS. Bitstream entry `%s`, SDK %s." % (
-                        cid, dj["name"], version, sha[:8], src, cid, dj["bitstream"]["entry"], dj["sdk"].get("sdk_release", "?")))
+                        "Release" if tv else "Pre-release", cid, dj["name"], version, sha[:8], src, cid, dj["bitstream"]["entry"], dj["sdk"].get("sdk_release", "?")))
             try:
-                api.publish(tag, sha, files, body, prerelease=True)
+                # a tag v<x.y.z> is a full release: the registry takes full releases only (MultiCore T239.4.5 D15); every other build is a pre-release
+                api.publish(tag, sha, files, body, prerelease=not tv)
             except ghrel.Error as e:
                 die(str(e))
         print("tag=%s" % tag)
