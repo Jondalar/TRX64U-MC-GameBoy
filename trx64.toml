@@ -31,8 +31,10 @@ approvers = [682272]
 release = ""
 
 [registry]
-# T239.4.5: the release workflow writes the core's registry entry and opens the pull request. Off until the registry repository exists.
-publish = false
-repository = "Jondalar/TRX64U-MC-CoreRegistry"
-maintainer = ""
+# A tag v<x.y.z> hands both releases to the registry's own publish workflow (pipeline.yml job `registry`, MultiCore T239.4.5 D13; on since
+# 2026-12-14, Alex). Here these keys feed only registry-entry.json of each pre-release (tools/registry_entry.py) and the plan's summary line
+# (ci/dispatch.py); the workflow reads the .cor itself. The registry moved to the organization trx64-mc (Jondalar/TRX64U-MC-CoreRegistry forwards).
+publish = true
+repository = "trx64-mc/registry"
+maintainer = "Jondalar"
 state = "experimental"

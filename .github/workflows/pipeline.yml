@@ -2,7 +2,7 @@ name: Pipeline
 
 # The pipeline of this repository (T279.1 D4: the Kawari core's form, thin). Its work is the matrix (matrix.yml). A push to a branch of
 # trx64.toml [releases] publish_refs or a tag v<x.y.z> then makes the pre-release of every core in this repository's releases (D9;
-# ci/release.py), deletes the older ones, and, with [registry] publish on and a tag, offers the entry to the registry (T239.4.5).
+# ci/release.py), deletes the older ones, and, for a tag, hands the releases to the registry's publish workflow (MultiCore T239.4.5).
 # A pull request from a foreign fork runs here on GitHub's runners only (Vivado host none, no secrets); one from a branch of this
 # repository is the push's run. A documentation-only push starts no run.
 on:
@@ -123,35 +123,25 @@ jobs:
           echo "tags=$(sed -n 's/^tag=//p' "$RUNNER_TEMP/rel.out" | tr '\n' ' ')" >> "$GITHUB_OUTPUT"
           python3 -I ci/release.py cleanup
 
-  # T239.4.5 (off until trx64.toml [registry] publish = true; a tag v<x.y.z> only): the entry of each pre-release as a pull request from the
-  # maintainer's account against the registry, signed with his key when REGISTRY_SSH_KEY is set (docs/upstream/registry.md)
+  # MultiCore T239.4.5 D13: a v* tag hands its releases (one per core: gameboy-v<x.y.z>, gba-v<x.y.z>, the tags the job prerelease
+  # published) to the registry's one publish workflow, pinned to a commit (the workflow checks out its own code at that commit). It reads
+  # each .cor, signs the entries with REGISTRY_SSH_KEY and opens the pull requests through the organization's app trx64-mc-publisher
+  # (variable REGISTRY_APP_ID, secret REGISTRY_APP_KEY). Secrets by name: `secrets: inherit` does not reach a workflow of another owner.
+  # Both cores are "experimental" (no `maintained:`).
   registry:
-    name: Registry entry (pull request)
-    needs: [matrix, prerelease]
-    if: ${{ !cancelled() && needs.prerelease.result == 'success' && needs.matrix.outputs.registry == 'true' }}
-    runs-on: ubuntu-latest
-    container:
-      image: ghcr.io/jondalar/trx64u-build@sha256:706a976b56de400970d5af3bac9358d063c1d87defe6a3630d3ed26c5bae0c08
-    timeout-minutes: 15
-    steps:
-      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683   # v4.2.2
-        with:
-          ref: ${{ github.sha }}
-          persist-credentials: false
-      - uses: actions/cache@5a3ec84eff668545956fd18022155c47e93e2684   # v4.2.3
-        with:
-          path: .sdk
-          key: sdk-${{ hashFiles('sdk.pin', 'trx64.toml') }}
-      - name: The pull request (tools/registry_publish.py)
-        env:
-          GITHUB_TOKEN: ${{ github.token }}
-          REGISTRY_TOKEN: ${{ secrets.REGISTRY_TOKEN }}
-          REGISTRY_SSH_KEY: ${{ secrets.REGISTRY_SSH_KEY }}
-          TAGS: ${{ needs.prerelease.outputs.tags }}
-        run: |
-          set -eu
-          python3 -I tools/sdk_pin.py --fetch
-          for t in $TAGS; do python3 -I tools/registry_publish.py "$t"; done
+    name: Registry entries (trx64-mc/registry publish-entry.yml)
+    needs: [prerelease]
+    if: ${{ !cancelled() && needs.prerelease.result == 'success' && startsWith(github.ref, 'refs/tags/v') }}
+    permissions:
+      contents: read
+    uses: trx64-mc/registry/.github/workflows/publish-entry.yml@5663938db2bca7f919bdd478a17dfcc7d7abed52
+    with:
+      release: ${{ needs.prerelease.outputs.tags }}
+      maintainer: Jondalar
+      app-id: ${{ vars.REGISTRY_APP_ID }}
+    secrets:
+      REGISTRY_APP_KEY: ${{ secrets.REGISTRY_APP_KEY }}
+      REGISTRY_SSH_KEY: ${{ secrets.REGISTRY_SSH_KEY }}
 
   summary:
     name: Result

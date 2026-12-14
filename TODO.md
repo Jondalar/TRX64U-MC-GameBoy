@@ -22,7 +22,7 @@ One line per item; details in the specs and the history below.
 | 13 | Both cores: progress while a large cartridge loads (Alex, 2026-12-11) | not possible as a file action in SDK 0.6.3 (audit A39); MultiCore T312 (PROPOSED 2026-12-14, Alex: after release 0.3.3). The 70 s of Minish Cap are the base's SD read (~240 KB/s, MultiCore T297 D13) |
 | 14 | `gba`: the sound wavered (Alex, 2026-12-11): memory holds slowed the machine 1-7 % in steps; raw clock 18.44 MHz, pacing with catch-up, filter on machine time, sound FIFO (spec P11, G13) | built 2026-12-11, bench `pace` and `l2`; Vivado on the builder 2026-12-12 (clk0 +3.36 ns, 85.2 % LUT); board open |
 | 15 | Both cores: SemVer on every build: `manifest.json` `version` is the `.cor`'s own (`x.y.z-dev+<sha8>`, `x.y.z` on a tag `v<x.y.z>`); after each release `core.toml` `version` moves to the next one (MultiCore, Alex 2026-12-14; audit A43) | built 2026-12-14 (branch `semver`); `core.toml` 0.1.0 is the next release (no tag yet) |
-| 16 | Registry entries through MultiCore's reusable workflow `publish-entry.yml` in `trx64-mc/registry` (T239.4.5) | waiting for the workflow; the own step built 2026-12-14 is parked unpushed (branch `registry-app`, MultiCore's change of plan, audit A44) |
+| 16 | Registry entries through MultiCore's reusable workflow `publish-entry.yml` in `trx64-mc/registry` (T239.4.5) | built 2026-12-14: pipeline job `registry` calls it for a tag v<x.y.z> (pinned `5663938d`), both cores experimental; the first proof is the first tag. The own step built before is parked unpushed (local branch `registry-app`, audit A44) |
 
 Not built by decision (Alex, 2026-12-10): Super Game Boy, mappers other than MBC1/2/3/5, rewind, cheats, link cable; for `gba` also
 savestates, 2x resolution, shaders, sensors. Untested by decision: the GitHub-fork behaviour of CoreExample (this repository is a copy,
@@ -118,3 +118,8 @@ not a fork: an owner cannot fork his own repository).
   `semver` (trx64-mc/core-example) taken word for word (A43). Row 16: the registry step through the organization's app was built
   (54 test checks green on the Mac) and stopped before any push: MultiCore moves publishing into one reusable workflow of the registry
   (Alex: "stop the others"); the branch `registry-app` stays local until Alex decides (A44).
+- 2026-12-14: row 16: MultiCore's `publish-entry.yml` is merged in `trx64-mc/registry` (PR #6, `5663938d`); the pipeline's job `registry`
+  now calls it for a tag v<x.y.z> with the tags the job prerelease published (`gameboy-v<x.y.z> gba-v<x.y.z>`), maintainer Jondalar, the
+  app's id and the two secrets by name; upstream's own job (build image without ssh-keygen, A44) is gone from this pipeline. MultiCore's dry
+  run of the workflow over `gameboy-e9888f90 gba-e9888f90` was green (both `0.1.0-dev+e9888f90`). trx64.toml [registry] names the new
+  registry and the maintainer (they feed `registry-entry.json` and the plan's summary only).
