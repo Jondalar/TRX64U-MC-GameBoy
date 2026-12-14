@@ -6,7 +6,7 @@ One line per item; details in the specs and the history below.
 |---|---|---|
 | 0 | Example path end to end with both cores as `new_core.py` made them: GitHub pipeline, builder row, pre-release `.cor`, board | pipeline green, pre-releases out; board 2026-12-11: black (halt line), then noise (row stride), both fixed; `a1c486f5`: picture and sound good in both, GBA faults in rows 7, 8 |
 | 0.1 | Vivado host | builder (row 2026-12-10); `ephemeral` 2026-12-11/12: its first run hung after synthesis (audit A41), back on the builder (Alex) |
-| 0.2 | CoreExample audit findings to upstream ([docs/coreexample-audit.md](docs/coreexample-audit.md)) | checked against v0.1.2: all fixed or stated except A6 (partly) and A18 (open); A28-A33 new (2026-12-11), A34-A39 new (2026-12-11), A43, A44 new (2026-12-14); v0.1.3 fixes A29, A32, A33 (merged); A28, A30, A31 open |
+| 0.2 | CoreExample audit findings to upstream ([docs/coreexample-audit.md](docs/coreexample-audit.md)) | checked against v0.1.2: all fixed or stated except A6 (partly) and A18 (open); A28-A33 new (2026-12-11), A34-A39 new (2026-12-11), A43-A45 new (2026-12-14); v0.1.3 fixes A29, A32, A33 (merged); A28, A30, A31 open |
 | 1 | `gameboy`: Game Bub vendored + generated, machine on an ideal memory (spec S1, S2, S6) | done 2026-12-10: acid2 pixel-exact, Mooneye baseline |
 | 2 | `gameboy`: cartridge in DDR2, mappers, picture, sound, input, saves, clock (S3-S10) | routed, S4-S9 pass on the bench (2026-12-11); S10 on the board |
 | 3 | `gameboy`: savestates (S11) | open |
@@ -21,7 +21,7 @@ One line per item; details in the specs and the history below.
 | 12 | Both cores: mount slot "Cartridge" with "Persist medium mounts"; started with no cartridge the menu opens at Library (F3) (Alex, 2026-12-11; spec P11 / P10) | built 2026-12-11; 2026-12-13 SDK `sdk-0.6.3-82e91ea1` (MultiCore's T298): `needs_program` replaces the app's open of Library; CI green with the emulator round (A40), pre-releases `gameboy-e9888f90` / `gba-e9888f90` on the card; board open |
 | 13 | Both cores: progress while a large cartridge loads (Alex, 2026-12-11) | not possible as a file action in SDK 0.6.3 (audit A39); MultiCore T312 (PROPOSED 2026-12-14, Alex: after release 0.3.3). The 70 s of Minish Cap are the base's SD read (~240 KB/s, MultiCore T297 D13) |
 | 14 | `gba`: the sound wavered (Alex, 2026-12-11): memory holds slowed the machine 1-7 % in steps; raw clock 18.44 MHz, pacing with catch-up, filter on machine time, sound FIFO (spec P11, G13) | built 2026-12-11, bench `pace` and `l2`; Vivado on the builder 2026-12-12 (clk0 +3.36 ns, 85.2 % LUT); board open |
-| 15 | Both cores: SemVer on every build: `manifest.json` `version` is the `.cor`'s own (`x.y.z-dev+<sha8>`, `x.y.z` on a tag `v<x.y.z>`); after each release `core.toml` `version` moves to the next one (MultiCore, Alex 2026-12-14; audit A43) | built 2026-12-14 (branch `semver`); `core.toml` 0.1.0 is the next release (no tag yet) |
+| 15 | Both cores: SemVer on every build: `manifest.json` `version` is the `.cor`'s own (`x.y.z-dev+<sha8>`, `x.y.z` on a tag `v<x.y.z>`); after each release `core.toml` `version` moves to the next one (MultiCore, Alex 2026-12-14; audit A43) | built 2026-12-14 (branch `semver`, merged); first release v0.2.0 (Alex: not v0.1.0, whose name CoreExample's tags v0.1.0-v0.1.3 in this history hold, audit A45) |
 | 16 | Registry entries through MultiCore's reusable workflow `publish-entry.yml` in `trx64-mc/registry` (T239.4.5) | built 2026-12-14: pipeline job `registry` calls it for a tag v<x.y.z> (pinned `5663938d`), both cores experimental; the first proof is the first tag. The own step built before is parked unpushed (local branch `registry-app`, audit A44) |
 
 Not built by decision (Alex, 2026-12-10): Super Game Boy, mappers other than MBC1/2/3/5, rewind, cheats, link cable; for `gba` also
@@ -123,3 +123,6 @@ not a fork: an owner cannot fork his own repository).
   app's id and the two secrets by name; upstream's own job (build image without ssh-keygen, A44) is gone from this pipeline. MultiCore's dry
   run of the workflow over `gameboy-e9888f90 gba-e9888f90` was green (both `0.1.0-dev+e9888f90`). trx64.toml [registry] names the new
   registry and the maintainer (they feed `registry-entry.json` and the plan's summary only).
+- 2026-12-14: rows 15, 16: Alex asked for a release ("ich setze keine tags. Mach einen release") and chose v0.2.0: the names v0.1.0 to
+  v0.1.3 are CoreExample's tags, merged into this history (A45). Both `core.toml` to 0.2.0 (the version moves no bitstream key,
+  `ci/keys.py` CORE_KEYS), then the tag v0.2.0, then 0.2.1 as the next.
