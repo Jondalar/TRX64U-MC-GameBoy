@@ -99,6 +99,7 @@ ext = ".gb"
   op = "gb.load"
   bind = [ { arg = "path", file = true } ]
   closes_menu = true
+  job = true                  # the menu runs it as its job: "Loading <file>" with the percentage and the bar, <- cancels (SDK base 4.2, T312)
 
 [[filetype]]
 ext = ".gbc"
@@ -107,6 +108,7 @@ ext = ".gbc"
   op = "gb.load"
   bind = [ { arg = "path", file = true } ]
   closes_menu = true
+  job = true                  # the menu runs it as its job: "Loading <file>" with the percentage and the bar, <- cancels (SDK base 4.2, T312)
 
 # ---- the mount slot of the core's own engine (lib/gameboy.cc: slot_spec, slot_mount, slot_eject): "Persist medium mounts" stores the
 # cartridge's path and mounts it again at the next start

@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // The code of the Game Boy core (the library `gameboy` of app/sdk.toml, the hooks desc.toml names). docs/specs/gameboy.md is the spec.
 //   gb.load PATH     a cartridge file (.gb, .gbc): the header picks Game Boy Color mode and the mapper (D1, D2); the ROM goes to the DDR2 at
-//                    0x01000000, the cartridge RAM to 0x01800000 from saves/<name>.sav; the boot ROM (D7); the machine runs
+//                    0x01000000, the cartridge RAM to 0x01800000 from saves/<name>.sav; the boot ROM (D7); the machine runs. The menu's
+//                    job of "Play" (desc.toml job = true) and the base's restore and config job (slot_steps) load it in steps with a
+//                    percentage and <- to cancel (SDK base 4.2, MultiCore T312; load below)
 //   gb.poll          every 100 ms: a cartridge RAM write marks the save file (the base's write-back service writes it, the setting
 //                    "Save Changed Cartridge"); the MBC3 clock is read for the save
 //   gb.palette N     the black-and-white palette (D6): 0 grey, 1 green
@@ -236,12 +238,50 @@ void wb_register()
     g_wb_later = r == SVCWB_E_NOSERVICE;
 }
 bool restoring() { return g_api->ctx && (g_api->ctx->state() & CTX_MEDIA_RESTORING); }
+void slot_emptied() { if (g_api->ctx) g_api->ctx->mount_notify("Cartridge"); }      // the old cartridge is gone, the slot is empty
 
-// A cartridge into the machine. Run here only when it replaces one that ran: into an empty slot (and while the base restores the stored
-// mounts) the base releases the machine after the operation (hook_release, SDK api.md 9.7.14).
-int load(const char *path, OpOut &o)
+// A cartridge into the machine, in steps when the caller steps it (T312, SDK base 4.2): the menu's job of "Play" (desc.toml job = true, api.md
+// 6.8.7) and the base's stepped slot_mount (the restore at the start with its boot screen, the menu's config job; slot_steps below, api.md
+// 9.7.11). Each step loads STEP_BYTES of the ROM, reports the percentage (ctx.job_progress) and asks to be called again; the last one loads
+// the save and starts the machine. While the ROM is half in the old cartridge is gone, the machine is held in reset and slot_spec answers 0
+// (a load half in is no medium, api.md 9.7.14). A call that is not stepped (REST, config.load, a library) loads in one, as before.
+// 128 KiB is about half a second of the SD card's ~240 KB/s: an 8 MiB ROM takes 64 steps, a common 1 MiB one 8 (api.md 4.14.11.4).
+enum : uint32_t { STEP_BYTES = 128u << 10 };
+struct Job {
+    bool on;                                            // a ROM is half in: `c` is its cartridge, `off` the next byte of the DDR2 image
+    bool replaces;                                      // a cartridge ran before it: the base does not release again
+    SvcFile *f;
+    uint32_t off, size;                                 // size: the file's (the image is c.rom_size, the power of two above it)
+    Cart c;
+};
+Job g_job;
+
+bool same(const char *a, const char *b)
+{
+    while (*a && *a == *b) { a++; b++; }
+    return *a == *b;
+}
+void job_close()
+{
+    if (g_job.f) g_api->fs->close(g_job.f);
+    g_job = Job{};
+}
+// A half load let go (<-, the base's cancel, an eject, a load of another file): the slot stays empty, the machine held in reset
+void load_drop()
+{
+    if (!g_job.on) return;
+    job_close();
+    slot_emptied();
+}
+
+// The file opened, its header read, the old cartridge out: the job is on with nothing of the ROM loaded. Into an empty slot (and while the
+// base restores the stored mounts) the base releases the machine after the operation's last call (hook_release, api.md 9.7.14).
+int load_begin(const char *path, OpOut &o)
 {
     if (!g_api->io || !g_api->fs) return fail(o, "No register window or file service");
+    int len = 0;
+    while (path[len]) len++;
+    if (len >= (int)sizeof g_cart.path) return fail(o, "The path is too long: ", path);   // the slot's spec and the step's check hold it whole
     SvcFile *f = g_api->fs->open(path, false);
     if (!f) return fail(o, "Cannot open ", path);
     const uint64_t size = g_api->fs->fsize(f);
@@ -251,35 +291,59 @@ int load(const char *path, OpOut &o)
     if (!header(g_buf, c, o)) { g_api->fs->close(f); return OPE_FAILED; }
     c.rom_size = 0x8000;
     while (c.rom_size < size) c.rom_size <<= 1;
+    int p = 0;
+    str_add(c.path, sizeof c.path, &p, path);
 
     // the old cartridge's save goes out before its RAM image is overwritten (setting Auto; Ask and Off drop it, as the base's own media)
     if (g_wb) { g_api->wb->unregister_medium(); g_wb = false; }
     g_wb_later = false;
-    const bool replaces = g_cart.loaded;                         // a cartridge ran: the base does not release again
+    g_job = Job{};
+    g_job.replaces = g_cart.loaded;
     wr8(DRV_gb_ctrl_ADDR, 0);                                   // held in reset
     g_cart.loaded = false;
+    g_job.f = f;
+    g_job.size = (uint32_t)size;
+    g_job.c = c;
+    g_job.on = true;
+    return OPE_OK;
+}
 
-    // the ROM, then 0xFF up to the power of two the mapper masks with
-    for (uint32_t off = 0; off < c.rom_size; off += sizeof g_buf) {
+// Up to `budget` bytes of the image into the DDR2 (a multiple of g_buf's size): the ROM, then 0xFF up to the power of two the mapper masks with
+int load_chunk(uint32_t budget, OpOut &o)
+{
+    Job &j = g_job;
+    const uint32_t end = j.c.rom_size - j.off > budget ? j.off + budget : j.c.rom_size;
+    for (uint32_t off = j.off; off < end; off += sizeof g_buf) {
         const uint32_t n = (uint32_t)sizeof g_buf;
-        uint32_t k = off < size ? (uint32_t)(size - off < n ? size - off : n) : 0;
-        if (k && !g_api->fs->read(f, off, g_buf, k)) {
-            g_api->fs->close(f);
-            if (g_api->ctx) g_api->ctx->mount_notify("Cartridge");     // the old cartridge is gone, the slot is empty
+        uint32_t k = off < j.size ? (j.size - off < n ? j.size - off : n) : 0;
+        if (k && !g_api->fs->read(j.f, off, g_buf, k)) {
+            char path[sizeof j.c.path];
+            for (uint32_t i = 0; i < sizeof path; i++) path[i] = j.c.path[i];
+            load_drop();
             return fail(o, "Cannot read ", path);
         }
         for (uint32_t i = k; i < n; i++) g_buf[i] = 0xFF;
         g_api->io->ddr_write(ROM_OFF + off, g_buf, n);
     }
-    g_api->fs->close(f);
+    j.off = end;
+    return OPE_OK;
+}
+
+// The ROM is in: the save file, the clock, the machine's configuration, the boot ROM, then run
+int load_finish(OpOut &o)
+{
+    g_api->fs->close(g_job.f);
+    g_job.f = nullptr;
+    g_job.on = false;                                           // its path stays readable below
+    Cart c = g_job.c;
+    const char *path = g_job.c.path;
+    const bool replaces = g_job.replaces;
 
     // the name, and the save file beside the core: saves/<name>.sav
     const char *base = path;
     for (const char *s = path; *s; s++) if (*s == '/') base = s + 1;
     int p = 0;
-    str_add(c.name, sizeof c.name, &p, base);
-    p = 0;
-    str_add(c.path, sizeof c.path, &p, path);
+    str_add(c.name, sizeof c.name, &p, base);                   // c.path holds the file since load_begin
     c.save[0] = 0;
     char dir[200];
     if (c.battery && g_api->ctx && g_api->ctx->core_folder("saves", dir, sizeof dir)) {
@@ -344,7 +408,7 @@ int load(const char *path, OpOut &o)
     wr8(DRV_gb_cache_ADDR, 1);
     for (int i = 0; i < 1000 && (rd8(DRV_gb_cache_ADDR) & 1); i++) g_api->sys->delay_us(10);
     if (rd8(DRV_gb_cache_ADDR) & 1) {
-        if (g_api->ctx) g_api->ctx->mount_notify("Cartridge");          // the old cartridge is gone, the slot is empty
+        slot_emptied();
         return fail(o, "The cartridge cache does not clear");
     }
     g_cart = c;
@@ -364,7 +428,41 @@ int load(const char *path, OpOut &o)
     str_add(o.msg, o.msglen, &q, c.name);
     return OPE_OK;
 }
-int op_load(CoreCtx *, const OpArgs &a, OpOut &o) { return load(a.s(0), o); }
+
+// One call: the whole load (`step` false), or one step of it; `cancel` lets go of a half load (the slot stays empty, the call is done).
+// `*more`: the caller calls again with the same file. A stepped call for another file than the half one, or a call that is not stepped,
+// drops the half load and starts from the beginning.
+int load(const char *path, bool step, bool cancel, OpOut &o, bool *more)
+{
+    *more = false;
+    if (cancel) { load_drop(); return OPE_OK; }
+    if (!(step && g_job.on && same(path, g_job.c.path))) {
+        load_drop();
+        const int r = load_begin(path, o);
+        if (r != OPE_OK) return r;
+    }
+    const int r = load_chunk(step ? (uint32_t)STEP_BYTES : (uint32_t)ROM_MAX, o);
+    if (r != OPE_OK) return r;
+    if (g_job.off < g_job.c.rom_size) {
+        g_api->ctx->job_progress((int)((uint64_t)g_job.off * 100 / g_job.c.rom_size), g_job.c.path);   // step: ctx is there
+        *more = true;
+        return OPE_OK;
+    }
+    return load_finish(o);
+}
+// ctx.job_cancelled clears its flag: read once per call, only when stepped
+bool stepped() { return g_api->ctx && g_api->ctx->job_step(); }
+bool cancelled(bool step) { return step && g_api->ctx->job_cancelled(); }
+
+// gb.load: the menu's job of "Play" steps it and answers `more` until the cartridge runs
+int op_load(CoreCtx *, const OpArgs &a, OpOut &o)
+{
+    const bool step = stepped();
+    bool more;
+    const int r = load(a.s(0), step, cancelled(step), o, &more);
+    o.more = more;
+    return r;
+}
 
 // ---------------------------------------------------------------- gb.poll
 int op_poll(CoreCtx *, const OpArgs &, OpOut &)
@@ -437,19 +535,24 @@ int slot_spec(int, char *buf, int n)
     for (int i = 0; i <= len; i++) buf[i] = g_cart.path[i];
     return len;
 }
+// stepped by the base (slot_steps): SLOT_MORE after each step but the last, and only from a base 4.2 on (api.md 9.7.11.2)
 int slot_mount(int, const char *spec, char *msg, int msglen)
 {
     OpOut o = { msg, msglen, false, nullptr, 0, 0 };
-    return load(spec, o) == OPE_OK ? 0 : 1;
+    const bool step = g_api->abi_minor >= 2 && stepped();
+    bool more;
+    if (load(spec, step, cancelled(step), o, &more) != OPE_OK) return 1;
+    return more ? (int)SLOT_MORE : 0;
 }
 int slot_eject(int, char *, int)
 {
+    job_close();                                                // a half load goes too
     if (g_wb) { g_api->wb->unregister_medium(); g_wb = false; }
     g_wb_later = false;
     if (g_api->io) wr8(DRV_gb_ctrl_ADDR, 0);
     g_cart.loaded = false;
     g_cart.path[0] = 0;
-    if (g_api->ctx) g_api->ctx->mount_notify("Cartridge");
+    slot_emptied();
     return 0;
 }
 
@@ -461,9 +564,10 @@ const LibOpDecl ops[] = {
     { "gb.boot", value_args, 1, op_boot },
 };
 const LibStateDecl states[] = { { "gb.cartridge", st_cartridge }, { "gb.clock", st_clock } };
-// size: up to slot_eject (start, menu_closed, base_setting_changed: none)
-const CoreHooks hooks = { offsetof(CoreHooks, menu_video), hook_init, hook_release, 0, 0, 0, 0, 0, 0, 0, slot_spec, slot_mount, slot_eject };
-const LibExportDecl exports[] = { { "corehooks", 1, &hooks, (uint32_t)offsetof(CoreHooks, menu_video) } };
+// size: the whole table of base 4.2 (start, menu_closed, base_setting_changed, menu_video: none); slot_steps 1: slot_mount loads in steps
+// (api.md 9.7.11.2; a base before 4.2 reads no slot_steps and loads in one call)
+const CoreHooks hooks = { sizeof(CoreHooks), hook_init, hook_release, 0, 0, 0, 0, 0, 0, 0, slot_spec, slot_mount, slot_eject, 0, 1 };
+const LibExportDecl exports[] = { { "corehooks", 1, &hooks, (uint32_t)sizeof(CoreHooks) } };
 
 }  // namespace
 
