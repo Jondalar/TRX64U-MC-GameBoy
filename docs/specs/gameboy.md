@@ -110,7 +110,7 @@ Bench results (`sim/run.sh`, SameBoy boot ROMs):
   opens the menu at Library (`needs_program` in `app/desc.toml`, MultiCore's T298 in SDK `sdk-0.6.3-82e91ea1`, audit A37): a cartridge
   that arrives in the empty slot is released by the base after the operation, one that replaces a running cartridge by the app; the hooks
   `init` (hold) and `release` (run) make Reset restart the game with its save memory. A save of a restored cartridge is registered once the write-back service is there
-  (it is not while the start restores, audit A38). Loading progress (MultiCore's T312, SDK `sdk-0.6.4`, base 4.2; audit A39): "Play" is the menu's job (`job = true`) and `slot_mount` loads in steps (`slot_steps`), 128 KiB of the image a step with the percentage; <- cancels and leaves the slot empty; a call that is not stepped loads in one. The load itself waits on the base's SD read (~240 KB/s, MultiCore T297 D13).
+  (it is not while the start restores, audit A38). Loading progress (MultiCore's T312, SDK `sdk-0.6.4`, base 4.2; audit A39): "Play" is the menu's job (`job = true`) and `slot_mount` loads in steps (`slot_steps`), 128 KiB of the image a step with the percentage; <- cancels and leaves the slot empty; a call that is not stepped loads in one. The load itself waits on the base's SD read (~240 KB/s, MultiCore T297 D13). Board 2026-12-17: works; in the restore at the start the base rebuilds its boot-screen box on every step, which flickers (audit A47, MultiCore #395).
 
 ## 4. Scenarios
 
