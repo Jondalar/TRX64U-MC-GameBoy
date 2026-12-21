@@ -3,7 +3,7 @@
 id           = "gba"
 name         = "Game Boy Advance"                 # the .cor manifest's name; app/desc.toml [core] name is the same text
 short        = "GBAD"
-version      = "0.2.2"
+version      = "0.2.3"
 experimental = true                      # until the board test (spec G11)
 # the blocks the gateware reads (each blocks/<name>/, staged by tools/build_core.sh): a change in another block does not move this core's key
 blocks       = ["host", "common", "gideon", "icepi", "tools"]
