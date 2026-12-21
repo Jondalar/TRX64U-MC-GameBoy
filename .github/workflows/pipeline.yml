@@ -135,7 +135,7 @@ jobs:
     if: ${{ !cancelled() && needs.prerelease.result == 'success' && startsWith(github.ref, 'refs/tags/v') }}
     permissions:
       contents: read
-    uses: trx64-mc/registry/.github/workflows/publish-entry.yml@d7420ea10abfd76618462859371049f34ea980a4
+    uses: trx64-mc/registry/.github/workflows/publish-entry.yml@2a65fdb24316138cc145cf82806926863e7ccc28
     with:
       release: ${{ needs.prerelease.outputs.tags }}
       maintainer: Jondalar

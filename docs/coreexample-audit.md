@@ -116,6 +116,14 @@ Read in the unpacked SDK (`.sdk/trx64-sdk-0.6.4/`, source commit cad48197, base 
 | A42 | stated again | `sdk.pin` moved here to `sdk-0.6.4` with `tools/sdk_pin.py` (Alex, 2026-12-16, on MultiCore's advice); core-example's PR #9 carries the same pin and is not merged yet. Merging it later changes nothing here |
 | (new) | with MultiCore | the 4.2 entry of `coreapp/api_lock.toml` in cad48197 says `released = false` while the release ships base 4.2: its header hash is not fixed. MultiCore sets it in 0.6.5 |
 
+## The registry `trx64-mc/registry` at `2a65fdb2`, checked 2026-12-18
+
+Read in the registry's tree at `2a65fdb24316138cc145cf82806926863e7ccc28` (main, PR #36, MultiCore T239.4.6), the pin of the job `registry` here since 2026-12-18.
+
+| Finding | State | Evidence |
+|---|---|---|
+| A48 | fixed, proven at the next tag | `tools/sdktools.py` loads `cor_pack`, `descrec` and `libtab` from the newest complete `sdk-X.Y.Z` release at each run (`newest()`, `MODULES`); `tools/vendor/` holds only `txu_pack.py` and `trx_pkg.py`. The commit is 24 ahead of `02f5690c`, core-example v0.1.5's pin. Its `publish-entry.yml` keeps the inputs `release`, `maintainer`, `app-id` and both secrets of our call and adds `listed`, which our call leaves out: both cores stable (Alex, 2026-12-21) |
+
 ## Where the walk stands (2026-12-10)
 
 | Step of the task | State |
