@@ -4,12 +4,13 @@
 #                        --core) the kit is this folder only: what a core lane's round needs (tests/coreapp/emu/core_round.sh, UE2EMU_ROMS=KIT/roms)
 #   the host round's parts (tests/hostapp/emu_host.sh, the host menu lane), with --firmware, --cor and --core:
 #   KIT/flash.bin        an erased flash in which the emulator formats /flash and writes the C64 ROMs of KIT/roms before boot (ue2emu run --c64-roms),
-#                        on the machine of tests/hostapp/emu_host.sh (--board c64u --trx-io=on, no --caps: the capability word picks the /flash layout).
+#                        on the machine of tests/hostapp/emu_host.sh (--board c64u --caps 24E40226 --trx-io=on): our host gateware's part (type 2, the XC7A50T, host/top.v HOST_CAPS), which
+#                        also puts /flash at 0x400000. The host takes its part from the capability word (T239.4.4 P3); ue2emu's own default is a 100T (34E40226).
 #                        No updater: the scenarios load the apps as ELF and read neither bitstream nor application from the flash, and ue2emu's install
-#                        runs a 100T (no --caps) with an S25FL128L (no W25Q), which our tester and emulator-test updaters both refuse (T239.1 §5, step 17)
+#                        without --caps runs a 100T with an S25FL128L (no W25Q), which our tester and emulator-test updaters both refuse (T239.1 §5, step 17)
 #   KIT/profiles/<key>.toml  the core's emulator profile cores/<core>/app/ue2emu.toml with symbols = "coreapp.elf" in front, named as ue2emu's --core-dir looks
-#                        it up: the manifest's id (a large core), else its name (a DFX core, VIC-20.toml) (T239.5 D13: tools/ue2emu_core.py profile)
-#   KIT/cors/<core>.cor  this run's .cor of the core (the host finds a partial by its SHA-256 and a large core by its bitstream's, so any .cor of the same core serves)
+#                        it up: the large core's id (T284: every core is a large core; T239.5 D13: tools/ue2emu_core.py profile)
+#   KIT/cors/<core>.cor  this run's .cor of the core (the host finds a large core by its bitstream's SHA-256, so any .cor of the same core serves)
 #
 #   ci/emu_kit.sh KIT [--firmware <hostapp_emu.elf> --cor <core.cor> --core <core>] [--roms DIR] [--roms-tree ID]
 #     --firmware, --cor, --core: all three or none; --core: the core's name (cores/<core>), the .cor must be that core's
@@ -75,7 +76,7 @@ fi
 cp "$cor" "$kit/cors/$core.cor"
 rm -f "$kit/flash.bin"
 printf 'quit\n' > "$kit/.flash.ctl"
-"$HERE/ue2emu.sh" run --board c64u --trx-io=on --firmware "$fw" --roms "$kit/roms" --c64-roms --flash "$kit/flash.bin" --headless --speed max \
+"$HERE/ue2emu.sh" run --board c64u --caps 24E40226 --trx-io=on --firmware "$fw" --roms "$kit/roms" --c64-roms --flash "$kit/flash.bin" --headless --speed max \
   --script "$kit/.flash.ctl" --max-seconds 60
 rm -f "$kit/.flash.ctl"
 [ -s "$kit/flash.bin" ] || { echo "emu_kit: ue2emu run --c64-roms left no flash.bin" >&2; exit 1; }

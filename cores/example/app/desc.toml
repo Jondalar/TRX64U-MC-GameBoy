@@ -39,13 +39,24 @@ reg_status = "machine.status"
 mask = 0x02
 timeout_ms = 200
 
-# ---- the one page of the core: the test picture (CTRL b3:2, cores/example/rtl/example_video.v); it changes at once
+# ---- the one page of the core: the test picture (PICTURE b1:0, cores/example/rtl/example_video.v); it changes at once. A reg_bind register is written
+# whole, from the settings bound to it, so PICTURE holds nothing else (the reset hold is in CTRL, the 60 Hz raster in VMODE)
 [[core_setting]]
 key = "Test picture"
 group = "video"
 values = ["Colour bars", "Grid", "Gradient", "Checkerboard"]
 when = "live"
-reg_bind = { reg = "machine.ctrl", shift = 2, mask = 3 }
+reg_bind = { reg = "machine.picture", shift = 0, mask = 3 }
+
+# ---- the System Mode of the host's outputs (HDMI and the A/V port) and the raster that goes with it: the operation example.set_system
+# (lib/example.cc) asks the host for the 50 or 60 Hz HDMI row (picture_set_system) and sets VMODE b0 (the 60 Hz raster, layer2_example.v).
+# The value is the System Mode: 0 PAL, 1 NTSC, 2 PAL-60. The base applies it at every start, before the start hook (core-example #8).
+[[core_setting]]
+key = "Video system"
+group = "video"
+values = ["PAL (50 Hz)", "NTSC (60 Hz)", "PAL-60 (60 Hz)"]
+when = "live"
+apply = "example.set_system"
 
 # ---- tasks
 [[task]]

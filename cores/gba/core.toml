@@ -5,8 +5,6 @@ name         = "Game Boy Advance"                 # the .cor manifest's name; ap
 short        = "GBAD"
 version      = "0.2.3"
 experimental = true                      # until the board test (spec G11)
-# the blocks the gateware reads (each blocks/<name>/, staged by tools/build_core.sh): a change in another block does not move this core's key
-blocks       = ["host", "common", "gideon", "icepi", "tools"]
 # the host's build switches (MultiCore's mono_env): TRX_FEATURES = the host blocks besides the core (uci, jtag, streams), TRX_DEFS = Verilog
 # defines for the whole design. NO_C64VIDEO: hdmi_out without the VIC path (vic_scaler) and the C64 freeze text (c64_text), which a
 # console never shows, as MultiCore's NES, SNES and A1200 builds (spec docs/specs/gba.md G1); the menu overlay stays. The network stays

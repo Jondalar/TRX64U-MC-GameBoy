@@ -17,7 +17,7 @@ once into `.sdk/` (`python3 tools/sdk_pin.py --fetch`).
 
 | Step | Linux x86-64 | macOS (arm64) or other |
 |---|---|---|
-| `new_core.py`, `layer2_ports.py`, `trx64cfg.py`, `sdk_pin.py --fetch` | yes | yes: Python 3.8+, git, curl |
+| `layer2_ports.py`, `trx64cfg.py`, `sdk_pin.py --fetch` | yes | yes: Python 3.8+, git, curl |
 | `ci/lint.sh tree`, `ci/lint.sh core:<id>` (stage, menu record, TOML A and B against the SDK, `app_build.py --dry-run`) | yes | yes, no docker: the same Python and git (`shellcheck`, `actionlint` are used when installed) |
 | `ci/bits.py fetch <id>` (a published entry) | yes | yes (a public repository needs no token; `GITHUB_TOKEN` or `GH_TOKEN` lifts the anonymous rate limit) |
 | the app link: `tools/pack_core.sh <id> --app-only`, `--bit` | yes, in the build image (docker) or with a RISC-V compiler on the PATH | only with `riscv32-unknown-elf-g++` on the PATH: a 32-bit RISC-V GCC **with newlib** (the SDK's README, "Requirements"; Homebrew's `riscv64-elf-gcc` has no newlib headers and stops at `stdlib.h`), or docker with the x86-64 build image (not tried on arm64) |
@@ -33,11 +33,12 @@ So on a Mac you can write the core, check it with the lint, fetch a published bi
 tools/build_local.sh mycore
 ```
 
-1. `tools/build_core.sh mycore` runs in your `vivado-env` image. It stages the blocks of `core.toml` and the core (overrides on top) in
-   `build/mycore/stage` and runs Vivado there. Output: `build/mycore/out/` (`mycore.bit`, `timing.rpt`, `utilization.rpt`,
+1. `tools/build_core.sh mycore` runs in your `vivado-env` image. It stages this repository's files
+   (`cores/mycore/stage.toml`, the core's own files) in `build/mycore/stage` and runs Vivado there. Output: `build/mycore/out/` (`mycore.bit`, `timing.rpt`, `utilization.rpt`,
    `route_status.rpt`, `vivado.log`, `wns.txt`). Negative WNS stops the build.
 2. `ci/bits.py stage` puts the bitstream under its key: `build/mycore/entry/mycore-<key>/`.
-3. `tools/pack_core.sh mycore` links the app from the pinned SDK and packs `build/mycore/mycore.cor`. `cor_pack.py check` checks it.
+3. `tools/pack_core.sh mycore` links the app from the pinned SDK and packs `build/mycore/mycore.cor`, with the files of `core.toml`
+   `install_dir` or `install_stage` when it names one ([layout.md](layout.md#coretoml)). `cor_pack.py check` checks it.
 
 The last lines are the WNS, the `.cor`'s path, its size and its SHA-256.
 
@@ -50,7 +51,7 @@ Single steps:
 | the stage only, no Vivado | `tools/build_core.sh mycore --stage-only` |
 | Vivado until synthesis | `tools/build_core.sh mycore --stop synth` (inside the image) |
 | the app only | `tools/pack_core.sh mycore --app-only` |
-| a published entry by hand, no Vivado | `python3 ci/bits.py fetch mycore --out build/entries` (the release `<prefix>bit-<id>-<key>` of `[releases] repository`, then of upstream), then `tools/pack_core.sh mycore --bit build/entries/<entry>/mycore.bit` |
+| a published entry by hand, no Vivado | `python3 ci/bits.py fetch mycore --out build/entries` (the release `<prefix>bit-<id>-<key>` of `[releases] repository`), then `tools/pack_core.sh mycore --bit build/entries/<entry>/mycore.bit` |
 | the lint of the pipeline | `ci/lint.sh tree`, `ci/lint.sh core:mycore` |
 | the bitstream key | `python3 ci/keys.py mycore` (needs the code-hash libraries: `ci/install_codehash.sh DIR`, then `CODE_HASH_LIBS=DIR`) |
 | the keys as the maintainer's builder computes them (Vivado host `builder`) | `ci/keys.sh --data DIR`: every core of the checkout DIR, one entry per line; equal to `ci/keys.py <id>` there |

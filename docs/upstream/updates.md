@@ -1,71 +1,46 @@
-# Take upstream's updates; the SDK pin
+# Newer blocks and SDKs; moving an older fork
 
-## Merge a release tag (D5)
+Nothing in your repository changes unless you change it.
 
-Upstream tags each release `v<x.y.z>`. A fork takes it by a merge:
+## Look and update
 
-```
-git remote add upstream https://github.com/Jondalar/TRX64U-MC-CoreExample.git   # once
-git fetch upstream --tags
-git merge v<x.y.z>
-git push
-```
-
-GitHub's "Sync fork" button does the same with upstream's `main` (not a release).
-
-Upstream changes only upstream paths ([layout.md](layout.md)), so the merge has no conflict in your files. It moves `sdk.pin`,
-`blocks/`, `ci/`, `tools/`, `tests/`, `.github/workflows/`, `docs/upstream/`, `.claude/skills/` and `cores/example/`. It changes no file
-of `cores/<your core>/`, not `trx64.toml` and not your documents (scenario S7).
-
-Before the merge, `python3 tools/check_ownership.py` lists the upstream paths your fork changed. Those can conflict. After the merge it
-lists every override whose upstream file moved (scenario S8).
-
-What can move your bitstream key: a change of a block your core reads, of the build scripts, or of `[vivado] image`. The first run after
-the merge then needs Vivado (or a published entry: [build-local.md](build-local.md)). A merge that touches none of them needs none.
-
-New keys in `trx64.toml`: upstream never edits your `trx64.toml`. A new key has a default in `tools/trx64cfg.py`; the release notes name
-it. Add it to your file when you want another value.
-
-## Upgrade notes
-
-**`blocks/ddt/` is gone (the release after v0.1.2).** The register block, the frame writer, the raster and the clock load of the example are
-the example's own files now, `cores/example/rtl/example_{regs,pixw,dots,clk_load}.v`, and a core owns its copies. The merge deletes
-`blocks/ddt/` and `tools/build_core.tcl` no longer reads it. A fork core made before this that reads those modules (its `core.toml` `blocks`
-names `ddt`; `layer2_<id>.v` instantiates `ddt_regs`, `ddt_pixw`, `ddt_dots` or `ddt_clk_load`) copies them into its own core **before** it
-takes the merge:
+With [`trx64mc-cli`](https://github.com/trx64-mc/sdk-foundation#start-a-core-with-trx64mc-cli) and a folder of downloaded releases (`store`):
 
 ```
-for m in regs pixw dots clk_load; do git show v0.1.2:blocks/ddt/ddt_$m.v > cores/<id>/rtl/ddt_$m.v; done
+trx64mc-cli outdated --store store            # which blocks and which SDK have something newer
+trx64mc-cli diff ID --store store             # what would change
+trx64mc-cli update ID --store store           # merge it into your files; review and commit it yourself
 ```
 
-Then in `cores/<id>/core.toml` drop `"ddt"` from `blocks` and add the four files to `rtl` (`"rtl/ddt_regs.v"`, `"rtl/ddt_pixw.v"`, `"rtl/ddt_dots.v"`,
-`"rtl/ddt_clk_load.v"`), commit, then merge. The copies keep their module names, so the rest of your core does not change; your key moves
-once (the files are now in `cores/<id>/`, not in a block). Two things to know about the old `ddt_pixw.v`: its row stride is fixed to 352 pixels
-(704 bytes) whatever `COLS` is, so a core whose picture is not 352 wide writes rows the host does not read (right picture in the DDR2, noise on
-HDMI). Take `example_pixw.v` of this release instead (its stride follows `COLS`) or fix your copy the same way. And an `app_pause` ORed
-into a machine's halt holds the machine from power-on; see "The halt rule" in [core-guide.md](core-guide.md) and add the layer2 bench
-(`cores/example/sim/l2/`, copy it to `cores/<id>/sim/l2/`).
+An update keeps your own changes: the original, the newer version and your file are merged, and a conflict stops it before anything is written. The SDK is the selection `sdk`.
+`python3 tools/sdk_pin.py sdk-<x.y.z>` moves `sdk.pin` too, and `trx64.toml` `[sdk] release` tries an SDK without moving the pin.
 
-A core made with `new_core.py` after this release needs nothing: it has its own `rtl/<id>_*.v`.
+A changed gateware file moves the bitstream key, so the next run needs Vivado or a published entry ([build-local.md](build-local.md)). A new SDK alone does not.
 
-## The SDK pin (D7)
+The scripts and workflows are yours after you copied them; there is no merge from this repository any more. Look here when you want something newer and take what you need.
 
-The SDK of TRX64U MultiCore (headers, base archives, `descrec.py`, `cor_pack.py`, `app_build.py`, the menu simulator) is not in git.
-`sdk.pin` names one SDK release of MultiCore's builds repository with every hash:
+## An older fork with a `blocks/` folder and no `blocks.pin`
 
-| Key | What it is |
-|---|---|
-| `sdk_version`, `sdk_release`, `sdk_repository` | the release |
-| `sdk_tarball`, `sdk_tarball_sha256` | the file and its SHA-256 |
-| `source_commit` | the MultiCore commit it was built from |
-| `base_api`, `abi_major` | the API of the base the app links against |
-| `api_headers_sha256`, `base_archive_sha256` | the headers and the base archive |
+It keeps working as it is: `blocks/` holds its files. Do not merge this repository's `main` into it any more. `adopt` needs `blocks.pin` and a
+`blocks.lock` for each core, so make them first:
 
-- `python3 tools/sdk_pin.py --fetch` downloads the tarball, checks it against the pin and unpacks it into `.sdk/`. The build and the
-  pipeline do this.
-- `python3 tools/sdk_pin.py <release>` writes every value of `sdk.pin` from a release. Upstream does this (never by hand); a fork gets
-  the new pin with the merge.
-- To try a newer SDK before upstream moves the pin, set `[sdk] release = "<release>"` in `trx64.toml`. The tarball is then checked
-  against that release's `SHA256SUMS` only, and the run says so. Remove the key when the merge brings the pin.
+1. Commit everything and keep a copy of `build/<id>/stage` of each core after `tools/build_core.sh <id> --stage-only`.
+2. `git fetch https://github.com/trx64-mc/core-example.git main`, then
+   `git checkout ab7db40 -- blocks.pin tools/blocks_pin.py tools/trx64cfg.py`.
+3. `git rm blocks/gideon/VENDOR.md` (a document the kit does not have).
+4. `python3 -I tools/blocks_pin.py lock <id>` for each core. It names every file it does not know: a change of yours, or an old version. Move each to
+   `cores/<id>/override/<folder>/<path>` for every core, remove it from `blocks/`, and run it again. An old `blocks/host/bootrom_pkg.vhd` (before
+   `c1e2ec0`) is the host's boot ROM: a core with it can stay black with Core program = Flash. Take the newer file instead.
+5. Commit, then go on with the next section. Delete `blocks/` too in its step 3. In step 4 the only differences are the added `contract/` folder and
+   `vendor/gideon/VENDOR.md`.
 
-An `abi_major` bump means the libraries of the app are linked again; the pipeline does that at every run anyway.
+## An older fork (`blocks.pin`, `blocks.lock`)
+
+It keeps working as it is: its build fetches the foundation commit it is pinned to. The last commit of this repository in that form is `ab7db40`. To give the fork its own files:
+
+1. Commit everything. Download the kit that holds your blocks into `store` (`kit-0.1.0` covers the pins up to 2026-12-21).
+2. `trx64mc-cli adopt --core <id> --store store` for each core. It copies the files, writes `stage.toml` and the source history, and names what to do next. Two cores that
+   need different versions of one file: it prints the `--map` to use.
+3. Take `tools/build_core.sh`, `tools/build_core.tcl`, `tools/stage_core.py`, `tools/layer2_ports.py`, `tools/trx64cfg.py`, `ci/keys.py`, `ci/bits.py` and `ci/lint.sh` from here; delete `tools/blocks_pin.py`, `tools/check_no_copies.py`,
+   `tools/check_ownership.py`, `tools/new_core.py`, `tools/sync_from_multicore.py`, `ci/upstream.toml` and their tests.
+4. `tools/build_core.sh <id> --stage-only` before and after must give the same files. `git revert` of the adoption brings the old form back.

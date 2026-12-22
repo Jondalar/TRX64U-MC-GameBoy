@@ -6,7 +6,7 @@
 // for the host's pixel layer; the sound at 48 kHz of machine time through a FIFO (rtl/gba_aufifo.v) to the host's audio; the buttons from the app's
 // USB pad and the C64's joysticks and keys (rtl/gba_pad.v). The app's window: the common registers of rtl/ddt_regs.v (this core's
 // copy: the frame buffers at 0x01C00000, below the ROM) and the core's own (rtl/gba_regs.v). The module has exactly the ports of the
-// contract (blocks/contract/layer2_ports.txt); tools/build_core.sh renames it to `layer2` and builds host and core as one bitstream.
+// contract (contract/layer2_ports.txt); tools/build_core.sh renames it to `layer2` and builds host and core as one bitstream.
 // What the core does not use sits at the idle value of the host's decoupler (MultiCore host/top.v): no drive, no IEC, no cartridge port.
 //
 // DDR2 (byte addresses; MultiCore session 2026-12-11: a large SDK core may use 0x01000000-0x03FFFFFF while it runs):

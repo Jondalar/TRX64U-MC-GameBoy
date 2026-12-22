@@ -32,8 +32,8 @@ release = ""
 
 [registry]
 # A tag v<x.y.z> hands both releases to the registry's own publish workflow (pipeline.yml job `registry`, MultiCore T239.4.5 D13; on since
-# 2026-12-14, Alex). Here these keys feed only registry-entry.json of each pre-release (tools/registry_entry.py) and the plan's summary line
-# (ci/dispatch.py); the workflow reads the .cor itself. The registry moved to the organization trx64-mc (Jondalar/TRX64U-MC-CoreRegistry forwards).
+# 2026-12-14, Alex). The job registry_config reads these keys for the call; `listed` is left out: both cores are stable, F5 Download always
+# shows them (Alex, 2026-12-21). The registry moved to the organization trx64-mc (Jondalar/TRX64U-MC-CoreRegistry forwards).
 publish = true
 repository = "trx64-mc/registry"
 maintainer = "Jondalar"

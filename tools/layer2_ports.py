@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""The ports of a core's module layer2_<id> against the host top's contract (blocks/contract/layer2_ports.txt).
+"""The ports of a core's module layer2_<id> against the host top's contract (contract/layer2_ports.txt).
 
     python3 tools/layer2_ports.py decl                     print the port declarations (paste them into a new layer2_<id>.v)
     python3 tools/layer2_ports.py check <core id>          exit 1 when cores/<id>/layer2_<id>.v declares a port the contract has not, lacks
                                                            one, or has another direction, width or signedness (core.toml `layer2_extra`
-                                                           names the ports a core's override of host/top.v adds)
+                                                           names the ports a core's own version of host/top.v adds)
 
 The host top instantiates the module `layer2` with exactly these ports (tools/build_core.sh renames layer2_<id> to layer2), so a core that
 drifts fails here instead of in Vivado.
@@ -19,12 +19,11 @@ ROOT = os.path.dirname(HERE)
 sys.path.insert(0, HERE)
 import trx64cfg  # noqa: E402
 
-CONTRACT = os.path.join(ROOT, "blocks", "contract", "layer2_ports.txt")
-
 
 def contract():
+    """The port list of contract/layer2_ports.txt."""
     res = {}
-    for line in open(CONTRACT):
+    for line in open(os.path.join(ROOT, "contract", "layer2_ports.txt")).read().splitlines():
         if line.startswith("#") or not line.strip():
             continue
         f = line.split()
@@ -78,7 +77,7 @@ def check(cid):
     for b in bad:
         print("layer2_%s: %s" % (cid, b))
     if not bad:
-        print("layer2_%s: the %d ports of the contract (version %s)%s" % (cid, len(want), open(os.path.join(os.path.dirname(CONTRACT), "VERSION")).read().strip(),
+        print("layer2_%s: the %d ports of the contract (version %s)%s" % (cid, len(want), open(os.path.join(ROOT, "contract", "VERSION")).read().strip(),
                                                                        ", plus %s" % ", ".join(sorted(extra)) if extra else ""))
     return 1 if bad else 0
 

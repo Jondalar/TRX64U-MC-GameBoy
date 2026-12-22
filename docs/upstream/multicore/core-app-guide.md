@@ -32,28 +32,28 @@ The companion guide for the gateware side is [Building your own core](core-guide
 
 ```mermaid
 flowchart LR
-  subgraph L1["Layer 1: the host (never reconfigured)"]
+  subgraph L1["Layer 1: the host"]
     HW["host gateware<br/>HDMI, scaler, pixel layer,<br/>audio, USB, SD, DDR2"]
     HA["host app (host-app/)<br/>boot menu, file browser,<br/>loads the core"]
   end
-  subgraph L2["Layer 2: the core"]
+  subgraph L2["The core's own bitstream"]
     CG["core gateware<br/>its register blocks (TOML A)"]
   end
   subgraph L3["Layer 3: software on the RISC-V"]
     CA["core app: the base<br/>+ the core's linked libraries<br/>+ record 7 libraries"]
   end
-  HA -- "stages .cor, ICAP or IPROG,<br/>hand-over page, jump" --> CA
+  HA -- "stages .cor, IPROG,<br/>hand-over page, jump" --> CA
   CA -- "driver table: registers,<br/>ROM aperture, RAM and DDR2 windows" --> CG
   CA -- "pixel layer, mode, volume,<br/>case LED selector" --> HW
-  HW <-- "contract ports (247)" --> CG
+  HW <-- "the host files of the core<br/>(cores/id/mono/host)" --> CG
 ```
 
 - The host application (`host/app/lib/`) always starts first. It is the boot menu, the file browser, the updater and the loader. It has no
   descriptor and nothing in it is written for a particular core (section 11).
 - The core application starts when the host has loaded the core. It runs on the same RISC-V processor, replaces the host application in memory and is
-  the only software that talks to the core while it runs. A partial core lives in layer 2; a large core (`cor_pack.py pack-large`: records 1, 3, 5,
-  4 with an icon, and 6, 7, 8 when it carries a description, libraries or files) is one full bitstream started by IPROG, such as TRX64-Ultimate's
-  `c64_basic`, and has no layer 2.
+  the only software that talks to the core while it runs. Every core is a large core (`cor_pack.py pack-large`: records 1, 3, 5,
+  4 with an icon, and 6, 7, 8 when it carries a description, libraries or files): one full bitstream started by IPROG, such as TRX64-Ultimate's
+  `c64_basic`. The host has no partition and refuses a partial `.cor` of 0.3.x.
 - The base reaches the core through `CoreIo` (`coreapp/src/io.h`; the board implementation is `coreapp/src/hw.cc`; `tests/coreapp/` puts a model of the
   core behind the same interface, so descriptor hooks run natively on a Mac). A library reaches it through `LibApi`: `api->io` (`SvcIo`, SDK: `api.md`
   4.15) and the driver table of the TOML A (section 16).
@@ -90,7 +90,7 @@ plain functions `int hook(CoreCtx *, char *msg, int msglen)` (0 = ok, otherwise 
 | `init` | hold the machine for the application | the host's power-up hold stays until `release` |
 | `release` | let the machine run | the only place the application's own hold is removed |
 | `warm_reset` | a reset that keeps RAM (optional) | without it a warm reset is the cold one |
-| `cold_start` | what a restart needs when the core is not loaded again from a partial bitstream: a large core, a flat build, a start without a `.cor` (optional) | a partial `.cor` on a host with the ICAP loader is loaded again instead (`reload_is_dfx`) |
+| `cold_start` | what a restart needs before the shared restart sequence: a core's own cold start (optional) | `boot_restart` (`boot.cc`) calls it, then runs the shared sequence |
 
 A cold reset is the shared sequence "hold, reset-time settings, wait `reset_ms`, release" (`boot_cold_reset`). `reset_ms` must cover the core's own RAM
 sweep. `cold_ram_bytes` tells "Restart core" how much RAM to clear through the RAM window.
@@ -111,7 +111,7 @@ apply are null or zero. The ones every core fills:
 | `cor_name` | `name` of `cores/<id>/core.toml` (an SDK core: `[core] name`). The `.cor` manifest and the hand-over must agree |
 | `title`, `short_title` | menu title; the name on the navigation rail (148 px, so short) |
 | `folder`, `store` | `roms/<folder>` for developer starts; the `[section]` of `<name>.cfg` |
-| `min_contract` | 1; `desc_check` only checks that it is 1 or more. The contract is checked by the host app: it refuses a partial `.cor` whose manifest `contract` is not its own (`COR_HOST_CONTRACT`, `cor.cc`; `contract/VERSION` = 2); a large `.cor` carries none |
+| `min_contract` | 1; `desc_check` only checks that it is 1 or more. A large `.cor` carries no contract; the host refuses a partial `.cor` (`COR_ERR_PARTIAL`, `cor.cc`) |
 | `roms`, `settings`, `tasks`, `filetypes`, `media` | the menu content (sections 4 to 6) |
 | `video` | `VideoDesc`: source size, scale, position, DDR2 frame-buffer base and stride, the four registers of the frame writer |
 | `freeze` | `FreezeDesc`: the status register and the PAUSED bit, the timeout (200 ms) |
@@ -121,7 +121,7 @@ apply are null or zero. The ones every core fills:
 | `register_ops` | the core's contributor: registers the names the descriptor uses |
 | `caps`, `ncaps` | what the machine has (`iec`, `drive_a`, `cartridge`...): a library can be refused for lack of it, and a linked library's operations are registered only for a core that names its capability (`libtab_register_ops`, `libtab.cc`) |
 
-Optional records (each is a pointer to a spec struct): `romset`, `window_media`, `sector_media`, `mouse`, `fbwin`, `rawkeys`, `pad`, `report_regs`,
+Optional records (each is a pointer to a spec struct): `romset`, `window_media`, `sector_media`, `mouse`, `fbwin` (and `fbwin60`), `rawkeys`, `pad`, `report_regs`,
 `menu_rec`. Their headers (`romset.h`, `winslot.h`, `sectors.h`, `mousesink.h`, `fbwin.h`, `rawkeys.h`, `pad.h`, `corereport.h`, `descrec.h`) say what each
 one does. `own_volume` removes the generic Volume item for a core with a mixer of its own; `live_ms` and `menu_first` are for a core with no picture (the
 diag core).
@@ -157,10 +157,10 @@ An entry that calls an operation fills its arguments with `OpBind` records: `B_F
 address the person typed, `FileAction::ask`), `B_TEXT` (a name, `Task::ask`). Every argument is bound exactly once.
 
 The base registers itself, so a descriptor can name them without registering anything: `machine.cold_reset`, `machine.warm_reset`, `machine.reload_roms`,
-`machine.restart` (`boot.cc`), `settings.*`, `menu.browse`, `app.open`, `picture.apply`, `scale.apply`, `smooth.apply`, `follow.apply`, `volume.apply`,
+`machine.restart` (`boot.cc`), `board.power_cycle`, `board.power_off` (`power.cc`, T305), `settings.*`, `menu.browse`, `app.open`, `picture.apply`, `scale.apply`, `smooth.apply`, `follow.apply`, `volume.apply`,
 `tone.apply`, `pad.*` and `led.load` (`engines.cc`). Not the base's: `disk.create` is registered by the library `newdisk` for a core whose caps name
 `floppy` or `sio` (SDK: `api.md` 9.5.13), so an app whose TOML B does not link `newdisk` has no such operation; the memory operations
-`machine.read_mem` and `machine.write_mem` are the macro `MEM_OPS` (`memops.h`) that a core's own contributor calls (`cores/atari800/app/lib/atari800.cc`; trx64u
+`machine.read_mem` and `machine.write_mem` are the macro `MEM_OPS` (`memops.h`) that a core's own contributor calls (`cores/amiga/app/lib/amiga.cc`; trx64u
 registers them in its library).
 
 ## 4. Settings
@@ -264,7 +264,8 @@ static const FileType filetypes[2 + CBM1541_NFILETYPES] = {
 ```
 
 - `FileAction` may `ask` for a 16-bit address first (`ask_off` = the offset of the file's own load address, so RETURN alone takes it), may be restricted by
-  `size_in`, and has a `key` letter for the action sheet (the same letters in the host and every core).
+  `size_in`, and has a `key` letter for the action sheet (the same letters in the host and every core). `job` (T312, base 4.2) makes it the menu's job: the
+  operation is called again while it answers `more` (`CoreCtx::job_step`), the row says `Loading <file>` with the percentage, <- cancels; not with `ask`, `repeat_op` or `show`.
 - `FileType::inner_ext`/`inner` make a disk image a folder: the browser lists the files inside and offers `inner` actions (`menu.browse` enters the image).
 - `Task` is an entry of the *Actions* area: `{ "Reset", "machine.cold_reset", 0, 0, true }`. `ask` prompts for a name; `pick_dir` first opens a folder browser
   and runs the operation in steps with a progress display (`CoreCtx::job_step`; `newdisk.cc` is the pattern).
@@ -318,7 +319,7 @@ static const FileType filetypes[2 + CBM1541_NFILETYPES] = {
   | 9 report registers | `[[report_reg]]` | report_regs |
   | 10 raw keys | `[rawkeys]` | rawkeys (`held = true`: the keys-down function is a hook) |
   | 11 alternative video | `[alt_video]` | alt_video |
-  | 12 picture window | `[fbwin]` | fbwin |
+  | 12 picture window | `[fbwin]`, `[fbwin60]` | fbwin, fbwin60 (the 60 Hz family's spec, T316) |
   | 13 mouse | `[mouse]` | mouse |
   | 14 rom set | `[romset]` | romset (`version`, `pick`: hooks) |
   | 15 window media | `[window_media]` | window_media |
@@ -341,7 +342,11 @@ The golden menu `tests/coreapp/golden/menu_vc20.txt` shows what the whitelist me
 **Picture.** `VideoDesc` says where the core's frame buffers are: the app writes `fb_base` and `fb_stride` into `reg_fb_base`/`reg_fb_stride`, reads
 `reg_latest`/`reg_seq`, and puts the layer at `x0,y0` with `scale`. `bpp` 0 or 2 is RGB565; 4 is the A1200's own 32-bit layer. A source pixel that is not
 square has `aspect_x`/`aspect_y` (width : height, 1..15 each; the VIC-20's 5 : 3, T272): the buffer holds the machine's pixels 1:1 and `video_layout_aspect` lays
-them out, at Scale Integer with a whole factor per axis (5 x 3 at 1080p). The HDMI mode, Scale and Smoothing are the person's choice (section 4), not the descriptor's. A core that draws its own picture (`video.w == 0`, the C64 family on the VIC scaler
+them out, at Scale Integer with a whole factor per axis (5 x 3 at 1080p). A machine whose frame changes with its System Mode gives the shape of
+the 60 Hz family too (T316): `w60` x `h60` is the top left part of the buffers the frame writer fills in that family (the rows stay `w` pixels apart) and
+`aspect_x60`/`aspect_y60` its pixel; `picture_set_system` (through `Video::set_machine_sys`) lays the picture out for the family and the layer shows all of
+it. The VIC-20: 224 x 283 at 5 : 3 in PAL, 200 x 244 at 3 : 2 in NTSC (1200 x 976 at 1080p). A picture window (`fbwin`) whose chipset blanks other lines in
+that family names its spec in `fbwin60`; `fbwin_spec` picks it at every poll. The HDMI mode, Scale and Smoothing are the person's choice (section 4), not the descriptor's. A core that draws its own picture (`video.w == 0`, the C64 family on the VIC scaler
 path; trx64u's `[video]` is all zero) leaves the whole record zero; `desc_check` refuses `h`, `fb_base`, `fb_stride` or `nbuf` set with `w == 0`, and a
 `fb_base` below the DDR2 window (0x01000000).
 
@@ -352,7 +357,7 @@ stays the resolutions the screen names, at the machine's rate (`video_modes_hdmi
 
 **Freeze.** `FreezeDesc { reg_status, mask, timeout_ms, word }`. Opening the menu stops the machine (`CoreIo::stop`, the host's `C64_STOP`), waits until the
 core reports PAUSED in its status register (200 ms), switches the pixel layer to the menu, and on leaving gives the machine back exactly (`freeze.h`). The
-core must honour the stop: ddt_novic halts on `c64_halt_req | mc_halt_s[1] | machine_ctl[1] | CTRL.b1` and reports `halted_q` in STATUS bit 1.
+core must honour the stop: the NES (`cores/nes/trx/nes_core.v`) pauses on `halt_req` and CTRL b1 and reports it in STATUS b1 (`corepaused`).
 `reg_status` is a register number of the core window, read with `io->rd` (`freeze.cc`); it is not a name of the TOML A.
 
 **Overlay.** A library or app draws over the running picture through `api->overlay` (`SvcOverlay`, T256): elements, `frame` (the frame the machine drew last,
@@ -366,25 +371,36 @@ documents the keys): `output = "joystick"` writes the host's joystick lines (`Co
 register pair, and the operation `pad.port` picks port 1 or 2; trx64u uses it with `per_pad = true`.
 
 **Volume.** Generic (section 4), only with `audio_master` in the TOML A. **LED Load Indicator.** The setting `{ "LED Load Indicator", ..., WHEN_LIVE,
-"led.load" }` selects case LED 1 = drive A activity once (`ledload.h`). The 1541 rows carry it (`cbm1541_desc.h`); `atari800`, `apple2`, `cpc` and
-`amiga` declare it themselves. The core must put its floppy/hard-disk activity on `drive_leds_n` (contract README).
+"led.load" }` selects case LED 1 = drive A activity once (`ledload.h`). The 1541 rows carry it (`cbm1541_desc.h`); `cpc` and
+`amiga` declare it themselves. The core must put its floppy/hard-disk activity on `drive_leds_n`.
 
 **Bug report.** *System, Bug report* writes `<date>.txt` to `/sd/report` (else the first USB medium): software versions, the core's settings, the registers
 named in `report_regs` (`ReportReg { name, reg, bytes }`; only registers whose read changes nothing, never a FIFO or a mailbox) and the application log
 (`corereport.h`).
 
 **Return to host.** *System, Return to host menu* (`EK_RETURN_HOST`) is a fixed entry, present when the board profile is the host's
-(`board.can_return_host`). Since T239.3 D37 (SDK 0.4.4) the profile is the host's when the ICAP loader's ID byte reads 0x7A **and** the app links the block
-`partition` or the hand-over page is valid; any other answer is the standalone (monolith) profile (`board_detect`; SDK: `api.md` 6.17.5.5, 6.17.5.6). An
+(`board.can_return_host`). Since T239.3 D37 (SDK 0.4.4) the profile is the host's when the ICAP loader's ID byte reads 0x7A **and** the hand-over page is valid (since T284 the host has no partition and no decoupler register); any other answer is the standalone (monolith) profile (`board_detect`; SDK: `api.md` 6.17.5.5, 6.17.5.6). An
 app linked without the block `icap` has no ICAP access at all. `hw_return_to_host` (`hw.cc`) writes the hand-over "menu requested" marker, then the ICAP
-sequence `WBSTAR := 0; IPROG`: the FPGA reconfigures from flash address 0 (the host with the null core). It works for a layer-2 core and for a large core
-whose bitstream has the loader: `c64_basic` has one since D37 (block `icap`, no `partition`), so trx64u offers the row when the host started it and not
+sequence `WBSTAR := 0; IPROG`: the FPGA reconfigures from flash address 0 (the host). It works for a core whose bitstream has the loader: `c64_basic` has one since D37 (block `icap`), so trx64u offers the row when the host started it and not
 when it runs standalone at flash 0x0. On a bitstream without the loader (a stock firmware) the way back is a power cycle. The same call is offered on the
 held page of a core that cannot be started (`held_offers_return`).
 
+**Power cycle, Power off.** *System, Power cycle* and *System, Power off* (`EK_POWER_CYCLE`, `EK_POWER_OFF`, T305) are fixed entries of every core, after
+*Return to host menu*. RETURN asks (`FixedDef::confirm`: "Power cycle?", "Power off?"); a second RETURN runs `board.power_cycle` or `board.power_off`
+(`power.cc`): CMD_IDENTIFY with a wait of 500 ms (no answer: nothing is sent, the status line says so; the second RETURN only puts the FixedDef's `wait` line
+`Checking the ESP32 control module...` on the status line, and `MenuCtl::pump` runs the operation at the next quiet pass, after the loop drew it), `media_writeback` (`WB_WHY_POWER`; a medium that
+cannot be written back keeps the board on), then the ESP32 command (0x13 reboot, 0x0F power off) through the function `run.cc` attaches
+(`power_attach(hw_esp32_rpc)`), without waiting for an answer. ESC or any other key runs nothing. Every fixed row of the System tab is added through
+`add_fixed` (`menutree.cc`): a row whose label a node of the core already has in that tab is left out (TRX64-Ultimate's own `Power cycle`, `Power off`);
+only a node of the row's kind counts (an op node for an action row, a state node for a status line) and only one with no `when_state` and no `hide`.
+`menu_fixed_stands` asks the same rule for the two system actions: where their F8 row is left out, `menu_build` drops their hotkey row and `hk_map_of`
+gives them no key.
+Both are rows of the Hotkeys page too (`Hotkey power cycle`, `Hotkey power off`, no default key, outside the descriptor's record: `HkMap::sys`); their key
+sets `CoreCtx::want_ask`, the run loop opens the menu and `MenuCtl::take_ask` puts the row's question up.
+
 ## 8. The register window (the contract between app and core)
 
-A layer-2 core is seen as byte registers at `IOBASE + 0x1A0000 + reg`; in the gateware these are the ports `cw_addr[16:0]`, `cw_wdata`, `cw_rdata`, `cw_we`,
+A core is seen as byte registers at `IOBASE + 0x1A0000 + reg`; in the gateware these are the ports `cw_addr[16:0]`, `cw_wdata`, `cw_rdata`, `cw_we`,
 `cw_re`, `cw_ack`, `cw_irq`. Offset 0 to 3 is the ID, byte 0 first. A generic layout, as implemented in `cores/ddt_mandel/trx/ddt_regs.v` (each core's block
 follows it for the part the application uses):
 
@@ -392,7 +408,7 @@ follows it for the part the application uses):
 |---|---|
 | 000-003 | ID (four ASCII bytes; the descriptor's `id`) |
 | 004-005 | CAPS, CAPS2 (b6 page 6 = pixel layer, b7 RGB565 layer; b1 of CAPS2: BUILD present) |
-| 006 | CONTRACT, the layer-2 contract the core was written for |
+| 006 | CONTRACT, a byte of the old layer-2 contract; nothing checks it since T284 (`contract/` is gone) |
 | 008-00B | BUILD, the bitstream's stamp |
 | 0A0 / 0A4 | CTRL (b0 reset hold, b1 halt) / STATUS (b0 in reset, b1 held) in the DDT cores; every core chooses its own |
 | 0C0-0CB | FB_LATEST (b7 valid, b1:0 buffer), FRAME_SEQ, FB_BASE, FB_STRIDE of the frame writer |
@@ -413,49 +429,46 @@ pair to `PAIRS`. (The ZX core once answered `XZSP` instead of `ZXSP`: that is wh
 The ID is also how two descriptors are told apart: `desc_check_table` refuses two cores with the same ID block unless both set `id_shared` (the A500 and the A1200
 share a gateware ID and are told apart by the bundle's name).
 
-## 9. A worked example: ddt_novic
+## 9. A worked example: nes
 
-The smallest descriptor in the tree. No ROMs, no settings, no program, one task. Since T239.5 D16 the core has an app of its own (`cores/ddt_novic/app`: `sdk.toml`, `gateware.toml`,
-`desc.toml`, the library in `lib/`); the registers are named through the driver table of its TOML A, not by number. `cores/ddt_novic/app/lib/ddt_regs.h`:
+A small console: a cartridge slot, USB pads, three settings, three tasks. The core has an app of its own (`cores/nes/app`: `sdk.toml`, `gateware.toml`, `desc.toml`, the library in `lib/`);
+the registers are named through the driver table of its TOML A, not by number. `cores/nes/app/lib/nes_regs.h` (an excerpt):
 
 ```c
-#define DDT_OFS(addr)  ((addr) - DRV_ident_ADDR)
-#define DDT_CTRL        DDT_OFS(DRV_machine_ctrl_ADDR)
-#define DDT_CTRL_HOLD   DRV_machine_ctrl_reset_hold_MASK        // b0 reset hold (b1 halt: Freeze)
-#define DDT_STATUS      DDT_OFS(DRV_machine_status_ADDR)
-#define DDT_ST_HELD     DRV_machine_status_held_MASK            // b1 held (Freeze); b0 in reset
-#define DDT_FB_LATEST   DDT_OFS(DRV_video_fb_latest_ADDR)
-#define DDT_FRAME_SEQ   DDT_OFS(DRV_video_frame_seq_ADDR)
-#define DDT_FB_BASE     DDT_OFS(DRV_video_fb_base_ADDR)
-#define DDT_FB_STRIDE   DDT_OFS(DRV_video_fb_stride_ADDR)
-#define DDT_FB_ADDR          DRV_video_fb_base_reset            // the host's REU block
+#define NES_OFS(addr)   ((addr) - DRV_ident_ADDR)
+#define NES_CTRL        NES_OFS(DRV_nes_machine_ctrl_ADDR)             // b0 reset hold, b1 halt (Freeze)
+#define NES_CTRL_HOLD   DRV_nes_machine_ctrl_reset_hold_MASK
+#define NES_STATUS      NES_OFS(DRV_nes_machine_status_ADDR)           // b0 in reset, b1 held (Freeze)
+#define NES_ST_HELD     DRV_nes_machine_status_held_MASK
+#define NES_FB_LATEST   NES_OFS(DRV_nes_video_fb_latest_ADDR)
+#define NES_FRAME_SEQ   NES_OFS(DRV_nes_video_frame_seq_ADDR)
+#define NES_FB_BASE     NES_OFS(DRV_nes_video_fb_base_ADDR)
+#define NES_FB_STRIDE   NES_OFS(DRV_nes_video_fb_stride_ADDR)
 ```
 
-`cores/ddt_novic/app/lib/ddt_novic.cc`:
+`cores/nes/app/lib/nes.cc` (the hooks, then the descriptor with its first fields):
 
 ```cpp
-static int ddt_init(CoreCtx *c, char *, int)    { c->io->wr(DDT_CTRL, DDT_CTRL_HOLD); c->io->mode_reset(true);  return 0; }
-static int ddt_release(CoreCtx *c, char *, int) { c->io->wr(DDT_CTRL, 0);             c->io->mode_reset(false); return 0; }
-static const Task tasks[] = { { "Reset", "machine.cold_reset", 0, 0, true } };
+static int nes_init(CoreCtx *c, char *, int)    { c->io->wr(NES_CTRL, NES_CTRL_HOLD); c->io->mode_reset(true);  return 0; }
+static int nes_release(CoreCtx *c, char *, int) { c->io->wr(NES_CTRL, 0);             c->io->mode_reset(false); return 0; }
 
-const CoreDesc ddt_novic_desc = {
-    { 'D', 'D', 'T', 'N' },                   // id
-    "DDT Look Ma, No VIC", "DDT Look Ma, No VIC", "NOVIC",
-    "ddt_novic", "DDT Look Ma, No VIC Settings", 1,
-    0, 0,  0, 0,  tasks, 1,  0, 0,  0, 0,     // roms, settings, tasks, filetypes, media
-    { 352, 200, 3, 432, 240, DDT_FB_ADDR, DDT_FB_STRIDE_BYTES, 4, DDT_FB_LATEST, DDT_FRAME_SEQ, DDT_FB_BASE, DDT_FB_STRIDE },
-    { DDT_STATUS, DDT_ST_HELD, 200 },         // freeze
-    ddt_init, ddt_release, 0, 20,             // init, release, warm_reset, reset_ms
-    0, 0, false,  0, 0,  ddt_register,  0, 0,
+const CoreDesc nes_desc = {
+    { 'N', 'E', 'S', '_' },                   // id
+    "Nintendo Entertainment System", "Nintendo Entertainment System", "NES",
+    "nes", "NES Settings", 1,
+    0, 0,  settings, 3,  tasks, 3,  filetypes, 1,  media, 1,    // roms, settings, tasks, filetypes, media
+    { 256, 224, 3, 576, 204, 0x01000000u + NES_W_FB, 0x100000u, 4, NES_FB_LATEST, NES_FRAME_SEQ, NES_FB_BASE, NES_FB_STRIDE },
+    { NES_STATUS, NES_ST_HELD, 200 },         // freeze
+    nes_init, nes_release, 0, 5,              // init, release, warm_reset, reset_ms
+    // ... the rest of the struct: pad, mount slot, hotkeys, machine_info
 };
 ```
 
-`ddt_register` registers only the memory operations (`MEM_OPS`, with a map that says the core has no memory the application can reach). The positional
-initialiser follows the order of `CoreDesc` in `desc.h`; fields added later (the end of the struct) stay zero. The picture is 352 x 200 at scale 3 =
-1056 x 600, centred on 1920 x 1080 (x0 = 432, y0 = 240).
+The positional initialiser follows the order of `CoreDesc` in `desc.h`; fields added later (the end of the struct) stay zero. The picture is 256 x 224 at scale 3 =
+768 x 672, centred on 1920 x 1080 (x0 = 576, y0 = 204).
 
-The gateware half is `cores/ddt_novic/layer2_ddt_novic.v`: it passes `.ID(32'h4E544444)` (bytes `D D T N`, byte 0 first) to the register block, builds
-`status = {6'd0, halted_q, hold | cpu_rst}`, and writes the picture as RGB565 into the DDR2 through the `e_*` port.
+The gateware half is `cores/nes/layer2_nes.v`: the register block `cores/nes/trx/nes_regs.v` answers the ID bytes `N E S _` at 000-003, its STATUS holds
+the reset and the pause bits, and the picture goes as RGB565 into the DDR2 through the `e_*` port.
 
 ### Registering an in-tree core: the checklist
 
@@ -467,7 +480,7 @@ The gateware half is `cores/ddt_novic/layer2_ddt_novic.v`: it passes `.ID(32'h4E
 | compile it | `SRCS_CC` of `host-app/target/u64ii/riscv/coreapp/Makefile` (the render bench takes its source list from the same variable) |
 | identity check | `PAIRS` of `tools/check_core_id.py` (gateware file, descriptor file) |
 | `app = "blueprint"` | the core's `core.toml` (a large core: `cores/<id>/mono/core.toml`) |
-| name of the image per core | `BLUEPRINT_CORES` in `tools/build_coreapp.sh` and in `ci/trxapps.sh`: both copy the same `coreapp.bin` to `dist/coreapps/<core>.app`, which `tools/pack_cores_mc.sh` packs into a partial core's `.cor`. A large core's `.cor` is packed from `coreapp.bin` directly (`ci/package.sh`, `tools/pack_large_cor.sh`) |
+| name of the image per core | `BLUEPRINT_CORES` in `tools/build_coreapp.sh` and in `ci/trxapps.sh`: both copy the same `coreapp.bin` to `dist/coreapps/<core>.app`, which is the name `ci/trxapps.sh` keeps. A large core's `.cor` is packed from `coreapp.bin` directly (`ci/package.sh`, `tools/pack_large_cor.sh`) |
 | ROM table for the host | regenerate `romreq_table.inc` with `gen_romreq` if the `RomSpec`s changed |
 | tests | `tests/coreapp/run.sh` (a `run` line; a control only for a test of flash or persistence, `ci/controls.allow.d/coreapp.allow`), the table in `tests/coreapp/test_desc.cc` and its `golden(&<name>_desc, "<name>")`, the golden menu |
 | icon, release text | `tools/core_logos/build.py`, `tools/release_notes_mc.py` |
@@ -506,12 +519,11 @@ under "Not in this package yet". An SDK core is tested as section 22 says.
 
 `host/app/lib/` is the **host menu**, one program for all cores. It is the application that always starts on the board (the boot ROM runs it
 from flash), shows the boot menu (F1), the file browser (F3), the edit menu (F5), network (F7) and settings (F8), and does what a core application never
-does: reads `.cor` bundles (`cor.cc`), stages and verifies them (`coreboot.cc`: `core_stage`), cuts the old core off with the decoupler, streams the partial
-bitstream through the ICAP, writes the hand-over page and jumps; starts full bitstreams (`cfw.cc`, `legacy*.cc`); updates the host and the host app from a
+does: reads `.cor` bundles (`cor.cc`), stages and verifies them (`coreboot.cc`: `core_stage`), writes the hand-over page and starts the core's full bitstream by IPROG from the flash scratch file (`cfw.cc`, `legacy*.cc`); updates the host and the host app from a
 `.txu` package (`txu.cc`); restores a backup (`fwrestore.cc`); reports and cleans what the media hold of cores and ROMs (`coremaint.cc`, the page *Cores
 and ROMs*); sets the flash lock before a large core gets the machine (`flashlock.cc`); makes the host's HDMI picture (`hostvideo.cc`).
 
-It has no `CoreDesc`. A core reaches it only as data: the `.cor` manifest (name, version, contract, host key, icon), the `boot.cfg` entry, the generated ROM
+It has no `CoreDesc`. A core reaches it only as data: the `.cor` manifest (name, version, icon), the `boot.cfg` entry, the generated ROM
 table, and the hand-over page (`handover.h`: magic `TRXH`, the `.cor` path, name, version, host key, core id, the video mode the host put up). The core
 application reads that page first and the host reads a "menu requested" marker the core application leaves before it returns. The view layer is shared:
 both applications draw with the same LVGL code in `app/view`, which is why a menu looks the same in the host and in every core.
@@ -519,7 +531,7 @@ both applications draw with the same LVGL code in `app/view`, which is why a men
 ## 12. Where a comment and the code disagree
 
 None known at t239.3 (2026-11-24). The ones this guide's fact check found (`desc.h` on `folder` and `reset_writes`, `volume.h`,
-`tools/descrec.py`'s TOML A key list, `ddt_novic.cc`, the SDK's README and `lib.mk`) were corrected in the code for SDK 0.4.6. Where you find
+`tools/descrec.py`'s TOML A key list, the SDK's README and `lib.mk`) were corrected in the code for SDK 0.4.6. Where you find
 another, the code is right and the comment is the bug.
 
 ## 13. An SDK core: who owns what, and the checklist
@@ -581,7 +593,7 @@ header or a comment, and name the RTL lines above each block.
   the record is read. `rtl_check` checks a core block like a base block (D43): one with properties is first checked as a base block, and where that fails
   and the RTL hands every byte to a core port, only the hand-over is checked. `--own-core` and `--core-in-design` are accepted and do nothing.
 - **`[identity]`** names the four characters `id` and the `block` that holds them. A block of the base needs the readable properties `id` and `build`
-  (trx64u: `ident` at 0x101A0000); a block of the core needs none (D39: the host's `gateware/host.toml` names `ident`, a block of layer 2).
+  (trx64u: `ident` at 0x101A0000); a block of the core needs none (D39: the host's `gateware/host.toml` names `ident`, a block of the core).
 - **Check it against the RTL:** `python3 -I <SDK>/tools/rtl_check.py check --design designs/c64_basic --toml-a software/trx64u/gateware/c64_basic.toml
   --maps <SDK>/maps`. An RTL pattern the tool does not know is an error, never a pass. The tool of SDK 0.4.5 stops at the first (`trx_sys.v`'s genvar);
   on `t239.3` it stops that block only, lists every such block, and knows the patterns of `c64_basic`: trx64u's whole TOML A passes with no option
@@ -727,8 +739,7 @@ list is measured on the running app: TRX64-Ultimate's `tools/emu_ops.py` runs th
 6. The heap check (P4-1): the `TRXHEAP:` record's image end must be the ELF's `_end`, and the reported heap `0xE70000 - align16(_end)`.
 7. With `--emu`: section 22.
 
-The `.cor` is one large core: records 1 (manifest), 3 (app), 4 (icon), 5 (bitstream), 6, 7, 8. A partial core (`cor_pack.py pack`) cannot be built from
-the package alone: the host's routing inputs are not in it (SDK: `README.md`). **The version string:** trx64u's CI stamps the package version
+The `.cor` is one large core: records 1 (manifest), 3 (app), 4 (icon), 5 (bitstream), 6, 7, 8. `cor_pack.py` has no `pack` for a partial core any more (T284). **The version string:** trx64u's CI stamps the package version
 `<branch>-<commit8>`; by hand the README asks for `<x.y.z>-dev+<commit8>`, the contract's §2 form (section 26).
 
 ## 21. Apps, and the files a core installs

@@ -124,7 +124,7 @@ time, so no header bytes are in the repository) start after the BIOS's intro (ab
   2000-2099 with leap days, month and year ends, weekday offsets, the round trip, the clock at load: saved plus the time off, saved
   when there is no wall clock, the wall clock when nothing is saved); the control that expects a saved clock unchanged fails.
 - l2 (`run.sh l2`, the bench `../../gameboy/sim/l2/` of both cores): `layer2_gba.v` itself, as `tools/build_core.sh` stages it (the
-  core's `rtl/ddt_regs.v`), with the host's side as `blocks/host/top.v` gives it on the board and loaded in the app's order (the
+  core's `rtl/ddt_regs.v`), with the host's side as `host/top.v` gives it on the board and loaded in the app's order (the
   user's BIOS, jsmolka's `arm.gba`): the machine runs, counts frames, publishes a frame, its caches miss and stall; the app's stop holds
   it and its release lets it run on; the frames lie where the host's layer reads them (rows of w * 2 bytes from FB_BASE + b * FB_STRIDE,
   none outside, the newest buffer whole). Controls: `app_pause` back in the halt line fails four checks (it held the machine from

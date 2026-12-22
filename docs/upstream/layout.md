@@ -1,35 +1,19 @@
-# Layout, path ownership, blocks and overrides
+# Layout: the tree and the files that describe a core
 
-## The tree
-
-| Path | Owner | What it holds |
-|---|---|---|
-| `.github/workflows/` | upstream | `pipeline.yml`, `matrix.yml`, `vivado-sweep.yml` ([pipeline.md](pipeline.md)) |
-| `ci/` | upstream | the lane scripts, the dispatcher, the keys, the releases, `ci/ephemeral/` |
-| `runners/local/`, `vivado/` | upstream | the self-hosted runner and the recipe of the `vivado-env` image |
-| `blocks/` | upstream | the MultiCore files a core is built from (the host's side, never the example's), each folder with `FROM` |
-| `sdk.pin` | upstream | the SDK release, with every hash ([updates.md](updates.md)) |
-| `tools/` | upstream | `new_core.py`, the build, `sdk_pin.py`, `registry_entry.py`, `check_ownership.py`, the sync |
-| `tests/` | upstream | the emulator round of a core lane |
-| `cores/example/` | upstream | the example core with its own RTL (`rtl/`) and layer2 bench (`sim/l2/`): the files a new core copies ([example-core.md](example-core.md)) |
-| `docs/upstream/` | upstream | these guides and the templates of the five documents |
-| `.claude/skills/` | upstream | the MultiCore framework skill and the C64U gateware skill |
-| `trx64.toml` | fork | the one configuration file |
-| `cores/<id>/` | fork | your core: `core.toml`, `layer2_<id>.v`, `rtl/` (your copies of the example's RTL), `sim/l2/`, `app/`, `override/` |
-| `README.md`, `BUILD.md`, `CONTRIBUTING.md`, `PROVENANCE.md`, `LICENSING.md`, `docs/` outside `upstream/` | fork | your documents |
-
-`ci/upstream.toml` is the table. The first pattern that matches a path decides; a path that no pattern matches is the fork's.
-Upstream changes only upstream paths, and a fork changes only fork paths. Then a merge of an upstream tag has no conflict (D5).
-
-`python3 tools/check_ownership.py` checks it:
-
-- In upstream it is red for a commit that changes a fork path. Upstream creates the seeds once and never changes them.
-- In a fork it lists every upstream path the fork changed since the last upstream tag it merged, and every override whose upstream
-  file moved. Those are the files that can conflict at the next merge. `--strict` makes such a change red.
+| Path | What it holds |
+|---|---|
+| `cores/<id>/` | a core: `core.toml`, `stage.toml`, `layer2_<id>.v`, `rtl/`, `sim/`, `app/`, `logo/`, optional `build.tcl`, and its own versions of host files if it needs any |
+| `host/`, `cores/common/`, `vendor/`, `contract/`, `tools/vivado_lib.tcl` | the host's gateware every core is built with: copies of the foundation's blocks, yours to change |
+| `trx64.sources.toml`, `cores/<id>/trx64.sources.toml` | where those copies came from: block, release, original path, SHA-256. Written by `trx64mc-cli`, never by hand |
+| `sdk.pin` | the SDK release the app is built with, with every hash |
+| `trx64.toml` | the configuration of the repository |
+| `.github/workflows/`, `ci/` | the pipeline ([pipeline.md](pipeline.md)) |
+| `tools/`, `runners/local/`, `vivado/` | the build scripts, the self-hosted runner, the recipe of the `vivado-env` image |
+| `tests/` | the tests of the repository's own tools and the emulator round of a core |
 
 ## `trx64.toml`
 
-Every value that differs between forks is in this file; no script holds one. A key you leave out takes its default
+Every value that differs between repositories is in this file; no script holds one. A key you leave out takes its default
 (`tools/trx64cfg.py`). `python3 tools/trx64cfg.py json` shows the whole configuration with the defaults. `check` finds an unknown key or a
 wrong type.
 
@@ -40,41 +24,57 @@ wrong type.
 | `[vivado]` | `host` (`none`, `local`, `ephemeral`), `runner_label`, `image`, `approvers` (GitHub user ids), `timeout_minutes` |
 | `[ephemeral]` | `types`, `locations`, `cap_minutes`, `snapshot_selector` |
 | `[sdk]` | `release` (empty: `sdk.pin`; else an SDK release to try before you move the pin) |
-| `[registry]` | `publish` (off), `repository`, `maintainer`, `state` |
+| `[registry]` | `publish` (off until `tools/register.py`), `repository` (`trx64-mc/registry`), `maintainer`, `state`, `listed` (`hidden`, `test` or `stable`, default `stable`) |
 
 ## `core.toml`
 
-One flat table per core: `id`, `name`, `short` (1 to 4 letters, digits, `+`, `/` or `.`: the `.cor`'s short name), `version`, `experimental`, `blocks`, `features`, `defs`, `rtl`, `icon`, and
-`layer2_extra` when an override of the host top adds ports. `blocks` names the folders of `blocks/` the gateware reads. A change in
-another block does not move the core's bitstream key.
+One flat table per core: `id`, `name`, `short` (1 to 4 letters, digits, `+`, `/` or `.`: the `.cor`'s short name), `version`, `experimental`, `features`, `defs`, `rtl`, `icon`, and
+`layer2_extra` when the core's own version of the host top adds ports. The host files the gateware reads are not a key of this file: they are the rows of
+`stage.toml` (below).
 
-## Blocks
+Three optional build keys, for a core that was built in MultiCore with these switches. All three are part of the bitstream key.
 
-`blocks/<name>/` is a copy of MultiCore files at one commit. `FROM` names the commit, the files and the edits. `tools/sync_from_multicore.py`
-writes both ([upkeep.md](upkeep.md)). Nobody edits a block file by hand. A core's `rtl` list in `core.toml` names the core's own RTL files (paths
-relative to `cores/<id>/`), read after `layer2_<id>.v`; a core's `sim/` is not staged and moves no key.
-
-| Block | Stage path | What it is |
+| Key | Default | Meaning |
 |---|---|---|
-| `host` | `host/` | the host top, HDMI, the A/V port, DDR2, the RISC-V system, USB, network, buttons, the ICAP loader, the pins |
-| `common` | `cores/common/` | the TRX register files, the IEC bus, the drive the host's system instantiates, the A/V port encoder |
-| `gideon` | `vendor/gideon/` | the parts of Gideon's 1541ultimate tree the host reads |
-| `icepi` | `vendor/icepi/` | the third-party files the host reads |
-| `tools` | `tools/` | `vivado_lib.tcl` and the like |
-| `contract` | `contract/` | the 247 ports of `layer2` and their version |
+| `vhdl2008` | `false` | `true`: every `.vhd` file of `rtl` is read with `read_vhdl -vhdl2008 -library work`. |
+| `include_dirs` | `[]` | Directories relative to `cores/<id>/`, passed to `synth_design -include_dirs` (as absolute paths of the stage). |
+| `data_files` | `[]` | Files relative to `cores/<id>/`, copied into `host/` of the stage, which is Vivado's working directory (for a `$readmemh`). Two files may not share a name, and none may replace a host file. |
 
-`blocks/` holds the host's side only: what the host and the host's system read. The register block, the frame writer, the raster and the picture of
-the example are not blocks: they are the example's own files, `cores/example/rtl/`, and a core of your own owns its copies
-([example-core.md](example-core.md), [core-guide.md](core-guide.md)). Until v0.1.2 they were `blocks/ddt/` ([updates.md](updates.md)).
+A path stays inside `cores/<id>/`, exists, has no `..`, uses only `A-Z a-z 0-9 . _ + / -`, and is not under `app/`, `sim/` or `logo/` (not staged, or moves no key). `include_dirs = ["."]` is the core folder itself. A wrong value stops
+the build with a message that names `core.toml` and the key.
 
-`tools/build_core.sh` builds the stage in MultiCore's shape, so the copied files keep their relative paths and need no edit.
+Two optional install keys, for the files a core writes into its folder on the stick: record 8 of the `.cor` (what the base does with it:
+[multicore/core-guide.md](multicore/core-guide.md), the `.cor`). A core sets one of the two, never both: the SDK's `cor_pack.py` packs one
+folder, and the script owns the folder it writes.
 
-## Overrides (D6)
+| Key | Meaning |
+|---|---|
+| `install_dir` | A committed folder relative to `cores/<id>/` (MultiCore's key of the same name). Its files go into the `.cor` at their path below it. |
+| `install_stage` | A script relative to `cores/<id>/`. `tools/pack_core.sh` empties `build/<id>/files`, runs `python3 -I cores/<id>/<script> <id> build/<id>/files` from the repository's root, and packs what the script wrote there. A script that ships committed files too copies them itself. |
 
-A core that must change a block file puts its version in `cores/<id>/override/<block>/<path>`. The build copies it over the block
-file and prints one line for it. The override is part of the core's bitstream key.
+The path follows the rule of the build keys (inside `cores/<id>/`, exists, no `..`, the same characters, not under `app/`, `sim/`
+or `logo/`). Record 8 is packaging, not gateware: the install folder and the script move no bitstream key (`ci/keys.py` leaves them out), so
+`install_dir` is not the core folder itself and neither key may hold a file of `rtl`, `include_dirs` or `data_files`. A change in them reaches
+the `.cor` of the next run, which packs every core anew (a push that changes only `.md` files starts no run). Without either key the `.cor`
+has no record 8, as before. MultiCore's `install_old` (earlier shipped versions a file may replace) is not read here.
 
-When upstream changes the file under your override, your version stays in the build. `tools/check_ownership.py` in your fork names the
-override and the `FROM` that moved. Compare the two and carry upstream's change into your override, or keep yours.
+## `stage.toml`
 
-An override of `host/top.v` that adds ports to `layer2` lists them in `core.toml` `layer2_extra`.
+Vivado does not read the repository's tree but a stage, `build/<id>/stage`, that `tools/stage_core.py` makes: the tree shape MultiCore's build has, so every file keeps its
+relative paths. One table says which file of the repository goes where:
+
+```toml
+schema = 1
+
+[files]
+"host/top.v" = "host/top.v"                          # stage path = file of this repository
+"host/ultimate_sys.vhd" = "cores/mycore/host/ultimate_sys.vhd"
+```
+
+The core's own files need no row: everything in `cores/<id>/` but `app/` and `sim/` is staged at its own path, and `data_files` go into the stage's `host/`. A file that a row names is
+staged only where the row says. `tools/build_core.sh <id> --stage-only` writes the stage without Vivado.
+
+**Change a host file.** For every core of the repository: edit it in place. For one core: copy it to `cores/<id>/host/`, edit the copy and point the core's row at it. A version of
+`host/top.v` that adds ports to `layer2` lists them in `core.toml` `layer2_extra`. Every staged file is part of the bitstream key ([pipeline.md](pipeline.md#bitstream-keys)).
+
+**The boot ROM.** `host/bootrom_pkg.vhd` holds the host ROM of MultiCore 0.3.5. The ROMs are described in [the MultiCore guide](multicore/core-guide.md), section 5.

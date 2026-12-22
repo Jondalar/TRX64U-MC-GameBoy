@@ -1,12 +1,13 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // EXAMPLE - owned by this core. Copy, rename and change it to what your core needs; it is not part of the host contract.
 //
-// The example core of TRX64U-MC-CoreExample: a test picture as an RGB565 frame buffer in the DDR2, which the host's pixel layer shows on HDMI
-// and the host's A/V port scans out at 15 kHz (blocks/host/hdmi_out.v, av_rgb.v).
-// What is the host's contract here: the port list of this module (blocks/contract/layer2_ports.txt, `tools/layer2_ports.py check example`),
+// The example core of core-example: a test picture as an RGB565 frame buffer in the DDR2, which the host's pixel layer shows on HDMI
+// and the host's A/V port scans out at 15 kHz (host/hdmi_out.v, av_rgb.v).
+// What is the host's contract here: the port list of this module (contract/layer2_ports.txt, `tools/layer2_ports.py check example`),
 // the register window cw_* at 0x101A0000, the e_* DDR2 port, the halt rule below, and the `[video]` rules of the frame buffer
 // (docs/upstream/core-guide.md, "The frame buffer the host reads"). Everything else is the example's: the register block (rtl/example_regs.v),
-// the frame writer (rtl/example_pixw.v), the raster and the picture (rtl/example_dots.v, rtl/example_video.v), the clock loads, the idle values below.
+// the frame writer (rtl/example_pixw.v), the raster and the picture (rtl/example_dots.v, rtl/example_video.v), the JTAG read of the window
+// (rtl/example_jrd.v), the clock loads, the idle values below.
 // What this file fixes: a 352 x 200 picture, which stands in five places that change together: example_pixw's COLS and LINES, example_regs' PIX_W and
 // GEOM_LINES, example_video's W and H, app/desc.toml [video] w and h, and W and H of app/lib/example.cc. ID "EXMP", four buffers.
 // tools/build_core.sh renames the module to `layer2`, the module the host top instantiates, and builds host and core flat as one bitstream
@@ -264,10 +265,11 @@ module layer2_example (
 );
 
     // ---------------------------------------------------------------- the machine: raster, pattern, frame count
-    // CTRL (0x0A0): b0 reset hold, b1 halt (Freeze), b3:2 the pattern (the menu's "Test picture", app/desc.toml)
-    // The halt line is the host's rule: c64_halt_req carries the app's stop (blocks/host/top.v: c64_halt_req = machine_ctl[3] | (app_stop & app_pause)),
+    // CTRL (0x0A0): b0 reset hold (the app's init hook sets it, its release hook clears it: Reset and Restart Core, app/lib/example.cc), b1 halt.
+    // PICTURE (0x0A2) b1:0: the pattern (the menu's "Test picture", app/desc.toml). VMODE (0x0A1) b0: the 60 Hz raster (below).
+    // The halt line is the host's rule: c64_halt_req carries the app's stop (host/top.v: c64_halt_req = machine_ctl[3] | (app_stop & app_pause)),
     // so never OR app_pause (a permission, 1 on the board the whole time) or app_stop into it: the machine would be held from power-on.
-    wire [7:0]  ctrl;
+    wire [7:0]  ctrl, vmode, picture;
     wire        halt = c64_halt_req | mc_halt_s[1] | machine_ctl[1] | ctrl[1];
     reg         halted_q = 1'b0;
     always @(posedge cpu_clk) halted_q <= halt;
@@ -275,7 +277,7 @@ module layer2_example (
     wire        hblank, vblank, dotst, video_rst;
     wire [31:0] frames;
     example_video video (
-        .cpu_clk(cpu_clk), .hold(ctrl[0]), .halt(halted_q), .pattern(ctrl[3:2]), .mclk(mclk), .mclk_rst(mclk_rst),
+        .cpu_clk(cpu_clk), .hold(ctrl[0]), .halt(halted_q), .pattern(picture[1:0]), .mclk(mclk), .mclk_rst(mclk_rst),
         .rgb565(rgb565), .hblank(hblank), .vblank(vblank), .dotst(dotst), .video_rst(video_rst), .frames(frames)
     );
     assign c64_halted = halted_q;
@@ -286,11 +288,22 @@ module layer2_example (
     wire [31:0] fb_base, fb_stride;
     wire [7:0]  fb_latest, fb_seq;
     wire [15:0] fb_over;
+    // the register block's read port is shared with the JTAG read of the window (rtl/example_jrd.v): it reads in clocks the app leaves free,
+    // and the ack of its reads is not the app's
+    wire        j_re, j_ack, regs_ack;
+    wire [16:0] j_addr;
     example_regs #(.ID(32'h504D5845), .GEOM_LINES(16'd200), .PIX_W(16'd352)) regs (     // ID "EXMP", byte 0 first
-        .clk(cpu_clk), .we(cw_we), .re(cw_re), .addr(cw_addr), .wdata(cw_wdata), .rdata(cw_rdata), .ack(cw_ack), .irq(cw_irq),
+        .clk(cpu_clk), .we(cw_we), .re(cw_re | j_re), .addr(j_re ? j_addr : cw_addr), .wdata(cw_wdata), .rdata(cw_rdata), .ack(regs_ack), .irq(cw_irq),
         .build(usr_access), .ddr_cal(ddr_cal), .px_we(px_we), .px_re(px_re), .px_rdata(px_rdata),
-        .ev_vsync(px_ev_vsync), .ev_flip(px_ev_flip), .ctrl(ctrl), .status(status), .info(frames),
+        .ev_vsync(px_ev_vsync), .ev_flip(px_ev_flip), .ctrl(ctrl), .vmode(vmode), .picture(picture), .status(status), .info(frames),
         .fb_latest(fb_latest), .fb_seq(fb_seq), .fb_over(fb_over), .fb_base(fb_base), .fb_stride(fb_stride)
+    );
+    assign cw_ack = regs_ack & ~j_ack;
+    // trxdbg's `trx <off>` (MultiCore tools/trxdbg.sh): the window over JTAG, read only; out with the host's debug master (features without "jtag")
+    example_jrd jrd (
+        .sys_clk(sys_clk), .dbg_addr(dbg_addr), .dbg_re(dbg_re), .dbg_we(dbg_we), .dbg_wdata(dbg_wdata), .dbg_trx_sel(dbg_trx_sel),
+        .j_rdata(trx_j_rdata), .j_rvalid(trx_j_rvalid),
+        .cpu_clk(cpu_clk), .cw_re(cw_re), .cw_we(cw_we), .j_re(j_re), .j_addr(j_addr), .rdata(cw_rdata), .j_ack(j_ack)
     );
 
     // the drive and GCR windows: nothing behind them, they answer at once with 0 (a stray access is no bus timeout)
@@ -315,21 +328,32 @@ module layer2_example (
         .e_wdf_data(e_wdf_data), .e_wdf_mask(e_wdf_mask), .e_wdf_wren(e_wdf_wren)
     );
 
-    // ---------------------------------------------------------------- the raster the host's scaler locks to
-    // 504 dots of 4 sys_clk, 312 lines, colour 0; not tied to the picture, never stops (MultiCore's null, NES, ZX and DDT cores)
+    // ---------------------------------------------------------------- the raster signal on pix_color / pix_x / pix_y (host wiring, not the machine's)
+    // Colour 0, never stops. It is not the machine's raster (example_dots.v is that) and not tied to the picture. The picture reaches HDMI only through
+    // the frame buffer (example_pixw.v -> DDR2 -> the host's pixel layer), at the HDMI rate of Picture, whatever rate the machine runs at; nothing on HDMI
+    // locks to this raster (the VIC path that does is the C64 cores': top.v passes c64_type 0). What reads it: the A/V port with its standard on Auto
+    // counts the lines per frame of pix_y (av_rgb.v, s60): 288 or more = 50 Hz, fewer = 60 Hz (the menu on the A/V port too); and the pixel layer's still.
+    // It follows VMODE b0 (the app's "Video system", app/lib/example.cc), not vmode_sys: the app sets the System Mode with picture_set_system alone and
+    // writes no C64_VIDEOFORMAT (that moves sys_clk, the HDMI synthesizer's reference: HDMI at 62 Hz or 52 Hz; core-example #8), so vmode_sys stays PAL
+    // and sys_clk at PAL's 31.53 MHz. 60 Hz: 501 x 263 dots of 4 sys_clk = 2004 x 263 = 59.82 Hz, the line av_rgb.v makes for (s60, vmode 0) (HT4 2004);
+    // 50 Hz: 504 x 312 = 2016 x 312 = 50.12 Hz. VMODE is cpu_clk's: two flops into sys_clk. dx is 10 bits, so a longer line (520 dots) is not cut.
+    (* ASYNC_REG = "TRUE" *) reg [1:0] r60_s = 2'b00;
+    always @(posedge sys_clk) r60_s <= {r60_s[0], vmode[0]};
+    wire       r60 = r60_s[1];
     reg [1:0] dph = 2'd0;
-    reg [8:0] dx = 9'd0, dy = 9'd0;
+    reg [9:0] dx = 10'd0;
+    reg [8:0] dy = 9'd0;
     always @(posedge sys_clk) begin
         dph <= dph + 2'd1;
         if (dph == 2'd3) begin
-            if (dx == 9'd503) begin
-                dx <= 9'd0;
-                dy <= (dy == 9'd311) ? 9'd0 : dy + 9'd1;
-            end else dx <= dx + 9'd1;
+            if (dx >= (r60 ? 10'd500 : 10'd503)) begin
+                dx <= 10'd0;
+                dy <= (dy >= (r60 ? 9'd262 : 9'd311)) ? 9'd0 : dy + 9'd1;
+            end else dx <= dx + 10'd1;
         end
     end
     assign pix_color = 4'd0;
-    assign pix_x = {1'b0, dx};
+    assign pix_x = dx;
     assign pix_y = dy;
 
     // ---------------------------------------------------------------- a load on every clock port (MultiCore's DDT cores do the same)
@@ -420,8 +444,6 @@ module layer2_example (
     assign c2n_sense_o = 1'b0;
     assign c2n_write_en = 1'b0;
     assign c2n_write_o = 1'b0;
-    assign trx_j_rdata = 32'd0;
-    assign trx_j_rvalid = 1'b1;         // the JTAG read of the TRX window completes at once (the decoupler's value)
     assign tx_view = 16'd0;
     assign win_cram_addr = 10'd0;
     assign win_cram_use = 1'b0;

@@ -33,8 +33,9 @@ case "$step" in
     cache="${VIVADO_CACHE:-$ROOT/.cache}"; mkdir -p "$cache"
     say "$ENTRY in $image, cache $cache"
     rc=0
-    docker run --rm -u "$(id -u):$(id -g)" -e HOME=/tmp -e TRX_CACHE="$cache" -v "$ROOT:$ROOT" -v "$cache:$cache" -w "$ROOT" "$image" \
+    docker run --rm --init -u "$(id -u):$(id -g)" -e HOME=/tmp -e TRX_CACHE="$cache" -v "$ROOT:$ROOT" -v "$cache:$cache" -w "$ROOT" "$image" \
       nice -n 15 timeout "$(( $(cfg vivado.timeout_minutes) - 5 ))m" tools/build_core.sh "$id" || rc=$?
+    [ "$rc" != 124 ] || say "timeout killed the build (exit 124); Vivado's log: build/$id/stage/host/build_$id/vivado.log"
     [ "$rc" = 0 ] || die "tools/build_core.sh exited $rc (build/$id/out/vivado.log)"
     python3 -I "$CI_CODE/ci/bits.py" stage "$id" --build "$ROOT/build/$id/out" --to "${CI_VIVADO_OUT:?CI_VIVADO_OUT}" --entry "$ENTRY" ;;
   fetch)
@@ -57,7 +58,11 @@ root, cid, d, e, commit, ver = sys.argv[1:]
 sys.path.insert(0, os.path.join(root, "tools"))
 import trx64cfg
 def sha(p): return hashlib.sha256(open(p, "rb").read()).hexdigest()
-pin = dict(l.split("=", 1) for l in open(os.path.join(root, "sdk.pin")).read().splitlines() if "=" in l and not l.startswith("#"))
+# the SDK that was built (tools/sdk_pin.py --fetch writes .sdk/BUILT.json): the pin's, or the trial's of trx64.toml [sdk] release
+built = os.path.join(root, ".sdk", "BUILT.json")
+if not os.path.exists(built):
+    sys.exit("LANE RED: %s deliver: no .sdk/BUILT.json: the SDK of the build is not known (tools/sdk_pin.py --fetch runs before the build)" % cid)
+pin = json.load(open(built))
 c = trx64cfg.core(cid)
 json.dump({"core": cid, "name": c["name"], "commit": commit, "version": ver,
            "bitstream": {"entry": os.path.basename(e), "release": open(os.path.join(e, "DONE")).read().strip(),

@@ -7,7 +7,9 @@ id = "EXMP"                  # layer2_example.v ID 32'h504D5845, byte 0 first
 board = "multicore"          # the ICAP loader answers 0x7A: the multicore profile, "Return to host menu"
 
 [regs]
-0x0A0 = 0x00                 # CTRL (example_regs.v, reset 0x00): the machine runs from power-up, pattern 0
+0x0A0 = 0x00                 # CTRL (example_regs.v, reset 0x00): no reset hold (the app's init hook sets it, its release hook clears it)
+0x0A1 = 0x00                 # VMODE: the 50 Hz raster
+0x0A2 = 0x00                 # PICTURE: pattern 0, the colour bars
 0x0C6 = 0xC0                 # FB_BASE 0x01C00000 (example_regs.v, its reset value)
 0x0C7 = 0x01
 0x0CA = 0x10                 # FB_STRIDE 0x00100000

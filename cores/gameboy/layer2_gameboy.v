@@ -4,7 +4,7 @@
 // RGB565 frame buffer in the DDR2 through the port e_* (rtl/gb_video.v, rtl/gb_fbw.v) for the host's pixel layer, the sound at
 // 48 kHz to the host's audio, the buttons from the app's USB pad and the C64's joysticks and keys (rtl/gb_pad.v). The app's window: the
 // common registers of rtl/ddt_regs.v and the core's own (rtl/gb_regs.v). The module has exactly the ports of the contract
-// (blocks/contract/layer2_ports.txt); tools/build_core.sh renames it to `layer2` and builds host and core as one bitstream.
+// (contract/layer2_ports.txt); tools/build_core.sh renames it to `layer2` and builds host and core as one bitstream.
 // What the core does not use sits at the idle value of the host's decoupler (MultiCore host/top.v): no drive, no IEC, no cartridge port.
 `timescale 1ns / 1ps
 module layer2_gameboy (

@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // EXAMPLE - owned by this core. Copy, rename and change it to what your core needs; it is not part of the host contract.
 //
-// The register block of the example: the bytes at 0x101A0000 in the app's window cw_*, the part of the host's TRX IO block (blocks/common/trx_io.v)
+// The register block of the example: the bytes at 0x101A0000 in the app's window cw_*, the part of the host's TRX IO block (cores/common/trx_io.v)
 // that the generic core application uses. The offsets are the ones of app/gateware.toml (TOML A); change both together.
 // What this file fixes: the ID parameter, the geometry parameters GEOM_LINES and PIX_W (the picture's size, 16 bit each; layer2 passes the same
 // numbers as example_pixw's COLS and LINES), four frame buffers (FB_LATEST holds a 2 bit buffer number), no register of the machine besides
-// CTRL, STATUS and INFO, and the reset values of FB_BASE and FB_STRIDE below.
+// CTRL, VMODE, PICTURE, STATUS and INFO, and the reset values of FB_BASE and FB_STRIDE below.
 //   000-003 ID        the core's ID (parameter ID: four ASCII characters, byte 0 first)
 //   004 CAPS 0xC0     b6 page 6 (pixel layer), b7 RGB565 pixel layer: the host's, forwarded below
 //   005 CAPS2 0x02    b1 BUILD is there
@@ -14,7 +14,11 @@
 //   010 IRQ_EN, 014 IRQ_CAUSE (W1C)   b7 page flip done (px_ev_flip), b6 video frame start (px_ev_vsync)
 //   020-027 DDR_CAL   the host's DDR2 calibration
 //   035-036 GEOM_LINES  lines of the frame buffer (16 bit)    037-038 PIX_W pixels per line of it (16 bit)
-//   0A0 CTRL     RW   b0 reset hold, b1 halt (Freeze)
+//   0A0 CTRL     RW   b0 reset hold (the app's init hook sets it, its release hook clears it), b1 halt (Freeze)
+//   0A1 VMODE    RW   b0 the 60 Hz raster on pix_x / pix_y (the app's "Video system": layer2_example.v)
+//   0A2 PICTURE  RW   b1:0 the test picture (the menu's "Test picture", a reg_bind setting)
+//   CTRL, VMODE and PICTURE are three registers on purpose: the base writes a register that a reg_bind setting names as a whole, composed from
+//   the settings bound to it (MultiCore coreapp/src/regset.cc regset_commit), at every start and change; a hold or a mode bit beside them would be cleared.
 //   0A4 STATUS   R    b0 in reset, b1 held (Freeze); the core's own bits above
 //   0A8-0AB INFO R    the core's own 32 bit word (the example: the frame counter)
 //   0C0 FB_LATEST R   b7 valid, b1:0 the buffer of the newest complete frame
@@ -46,6 +50,8 @@ module example_regs #(
     input  wire        ev_vsync,
     input  wire        ev_flip,
     output wire [7:0]  ctrl,
+    output wire [7:0]  vmode,
+    output wire [7:0]  picture,
     input  wire [7:0]  status,
     input  wire [31:0] info,
     input  wire [7:0]  fb_latest,                   // from the frame writer's clock: a value counts when two samples in a row agree
@@ -67,6 +73,8 @@ module example_regs #(
     localparam [11:0] R_GEOM_LINES = 12'h035;
     localparam [11:0] R_GEOM_PIX_W = 12'h037;
     localparam [11:0] R_MACHINE_CTRL = 12'h0A0;
+    localparam [11:0] R_MACHINE_VMODE = 12'h0A1;
+    localparam [11:0] R_MACHINE_PICTURE = 12'h0A2;
     localparam [11:0] R_MACHINE_STATUS = 12'h0A4;
     localparam [11:0] R_MACHINE_FRAMES = 12'h0A8;
     localparam [11:0] R_VIDEO_FB_LATEST = 12'h0C0;
@@ -74,7 +82,7 @@ module example_regs #(
     localparam [11:0] R_VIDEO_FB_OVERRUNS = 12'h0C2;
     localparam [11:0] R_VIDEO_FB_BASE = 12'h0C4;
     localparam [11:0] R_VIDEO_FB_STRIDE = 12'h0C8;
-    reg [7:0]  ctrl_r = 8'h00;
+    reg [7:0]  ctrl_r = 8'h00, vmode_r = 8'h00, picture_r = 8'h00;
     reg [31:0] fbb_r = 32'h01C00000, fbs_r = 32'h00100000;
     reg [7:0]  l_a = 8'd0, l_b = 8'd0, l_q = 8'd0, n_a = 8'd0, n_b = 8'd0, n_q = 8'd0;
     reg [15:0] o_a = 16'd0, o_b = 16'd0, o_q = 16'd0;
@@ -91,6 +99,8 @@ module example_regs #(
     assign px_we = we & ~win & (page == 4'h6);
     assign px_re = re & ~win & (page == 4'h6);
     assign ctrl = ctrl_r;
+    assign vmode = vmode_r;
+    assign picture = picture_r;
     assign fb_base = fbb_r;
     assign fb_stride = fbs_r;
     assign ack = ack_r;
@@ -114,6 +124,8 @@ module example_regs #(
                 R_IRQ_IRQ_EN: irq_en <= wdata;
                 R_IRQ_IRQ_CAUSE: cause <= (cause & ~wdata) | ev;
                 R_MACHINE_CTRL: ctrl_r <= wdata;
+                R_MACHINE_VMODE: vmode_r <= wdata;
+                R_MACHINE_PICTURE: picture_r <= wdata;
                 R_VIDEO_FB_BASE: fbb_r[7:0] <= wdata;
                 R_VIDEO_FB_BASE + 12'd1: fbb_r[15:8] <= wdata;
                 R_VIDEO_FB_BASE + 12'd2: fbb_r[23:16] <= wdata;
@@ -155,6 +167,8 @@ module example_regs #(
                 R_GEOM_PIX_W: q <= PIX_W[7:0];
                 R_GEOM_PIX_W + 12'd1: q <= PIX_W[15:8];
                 R_MACHINE_CTRL: q <= ctrl_r;
+                R_MACHINE_VMODE: q <= vmode_r;
+                R_MACHINE_PICTURE: q <= picture_r;
                 R_MACHINE_STATUS: q <= s_q;
                 R_MACHINE_FRAMES: q <= i_q[7:0];
                 R_MACHINE_FRAMES + 12'd1: q <= i_q[15:8];

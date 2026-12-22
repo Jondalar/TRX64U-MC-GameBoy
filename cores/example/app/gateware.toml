@@ -2,8 +2,8 @@
 #
 # TOML A of the example core (T239.3 D55 of MultiCore): the gateware's registers as capabilities. The register block is cores/example/rtl/example_regs.v with the
 # parameters of cores/example/layer2_example.v (ID "EXMP", 200 lines of 352 pixels); the host decodes 0x101A0000-0x101AFFFF to the core's window cw_*, so a
-# register's offset is its address minus 0x101A0000. Taken from MultiCore's cores/ddt_novic/app/gateware.toml (the same register block) with the field
-# machine.ctrl.pattern (b3:2: the test picture, cores/example/rtl/example_video.v) added.
+# register's offset is its address minus 0x101A0000. Taken from MultiCore's cores/ddt_novic/app/gateware.toml (the same register block) with the registers
+# machine.vmode (the 60 Hz raster) and machine.picture (the test picture, cores/example/rtl/example_video.v) added.
 # Not described: page 6 (0x101A6000-0x101A6FFF), which example_regs forwards to the host's pixel layer; the host's TOML A owns that layer.
 # desc.toml names a register of this file as "block.property" (the SDK's tools/descrec.py), so each number stands once.
 [io]
@@ -109,7 +109,9 @@ size = 0x4
   width = 16
   dir = "r"
 
-# 0A0-0AB: the machine. ctrl b0 holds the core in reset, b1 halts it (Freeze); status b0 in reset, b1 held; frames is the core's own 32 bit word (the example: the frame counter)
+# 0A0-0AB: the machine. ctrl b0 holds the core in reset (the init hook sets it, the release hook clears it), b1 halts it; vmode b0 the 60 Hz raster
+# (the operation example.set_system writes it); picture b1:0 the test picture (the setting "Test picture", a reg_bind: the base writes the whole register,
+# so it holds nothing else); status b0 in reset, b1 held; frames is the core's own 32 bit word (the example: the frame counter)
 [[block]]
 name = "machine"
 module = "example_regs"
@@ -129,9 +131,23 @@ size = 0xC
     name = "halt"
     shift = 1
     bits = 1
+  [[block.property]]
+  name = "vmode"
+  offset = 0x1
+  width = 8
+  dir = "rw"
+    [[block.property.field]]
+    name = "r60"
+    shift = 0
+    bits = 1
+  [[block.property]]
+  name = "picture"
+  offset = 0x2
+  width = 8
+  dir = "rw"
     [[block.property.field]]
     name = "pattern"
-    shift = 2
+    shift = 0
     bits = 2
   [[block.property]]
   name = "status"

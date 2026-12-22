@@ -54,7 +54,7 @@ jobs:
       eph_cap_minutes: ${{ steps.d.outputs.eph_cap_minutes }}
       eph_snapshot_selector: ${{ steps.d.outputs.eph_snapshot_selector }}
     steps:
-      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683   # v4.2.2
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1   # v7.0.1
         with:
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
           persist-credentials: false
@@ -71,7 +71,7 @@ jobs:
       # Vivado host builder (D17): what the maintainer's builder reads (its poll; the format of ci/dispatch.py, the missing keys only)
       - name: The work order of the builder
         if: ${{ steps.d.outputs.work_order == 'true' }}
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02   # v4.6.2
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9   # v7.0.2
         with:
           name: work-order
           path: ${{ runner.temp }}/work-order.json
@@ -105,17 +105,28 @@ jobs:
       GROUP: ${{ matrix.group }}
       BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
     steps:
-      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683   # v4.2.2
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1   # v7.0.1
         with:
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
           fetch-depth: 0
           persist-credentials: false
       - name: git trusts the checkout
         run: git config --system --add safe.directory '*'
-      - uses: actions/cache@5a3ec84eff668545956fd18022155c47e93e2684   # v4.2.3
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9   # v6.1.0
         with:
           path: .sdk
           key: sdk-${{ hashFiles('sdk.pin', 'trx64.toml') }}
+      # the foundation tree of sdk.pin (tools/harness.py: the app tests only) and the unit cache of the harness: a unit
+      # whose reads are unchanged is "cached PASS"; each run saves its own entry, the next one starts from the newest of the same pin (a moved
+      # pin starts cold, so no tree of an old pin is carried along)
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9   # v6.1.0
+        with:
+          path: |
+            build/foundation
+            build/harness-cache
+          key: harness-${{ matrix.group }}-${{ hashFiles('sdk.pin') }}-${{ github.run_id }}
+          restore-keys: |
+            harness-${{ matrix.group }}-${{ hashFiles('sdk.pin') }}-
       - name: Lint
         run: ci/lint.sh "$GROUP"
 
@@ -140,24 +151,32 @@ jobs:
       CORE: ${{ matrix.core }}
       ENTRY: ${{ fromJSON(needs.dispatch.outputs.entries)[matrix.core] }}
     steps:
-      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683   # v4.2.2
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1   # v7.0.1
         with:
           ref: ${{ github.sha }}
           persist-credentials: false
       - name: Vivado (ci/lane.sh <id> vivado)
         run: CI_VIVADO_OUT="$RUNNER_TEMP/vivado" ci/lane.sh "$CORE" vivado
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02   # v4.6.2
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9   # v7.0.2
         with:
           name: vivado-${{ matrix.core }}
           path: ${{ runner.temp }}/vivado
           retention-days: 3
           if-no-files-found: error
-      - name: Vivado's log of a failed build
-        if: ${{ failure() }}
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02   # v4.6.2
+      # Vivado's log and reports, also of a failed, cancelled or timed-out build (A41: a cancel or the job's timeout is not failure(), and the
+      # container's timeout ends build_core.sh before it copies the log to out/, so the stage's log is taken too). Not vivado-*: the publish
+      # job takes every vivado-* artifact as bitstream entries.
+      - name: Vivado's log and reports
+        if: ${{ always() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9   # v7.0.2
         with:
-          name: vivado-failed-${{ matrix.core }}
-          path: build/${{ matrix.core }}/out
+          name: logs-vivado-${{ matrix.core }}
+          path: |
+            build/${{ matrix.core }}/out/*.log
+            build/${{ matrix.core }}/out/*.rpt
+            build/${{ matrix.core }}/out/wns.txt
+            build/${{ matrix.core }}/stage/host/build_${{ matrix.core }}/*.log
+            build/${{ matrix.core }}/stage/host/build_${{ matrix.core }}/*.rpt
           retention-days: 7
           if-no-files-found: ignore
 
@@ -184,7 +203,7 @@ jobs:
       run:
         shell: bash
     steps:
-      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683   # v4.2.2
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1   # v7.0.1
         with:
           ref: ${{ github.sha }}
           persist-credentials: false
@@ -284,7 +303,7 @@ jobs:
       ENTRIES: ${{ needs.dispatch.outputs.entries }}
       MISSING: ${{ needs.dispatch.outputs.missing }}
     steps:
-      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683   # v4.2.2
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1   # v7.0.1
         with:
           ref: ${{ github.sha }}
           persist-credentials: false
@@ -292,18 +311,24 @@ jobs:
         run: |
           read -ra ids <<< "$(python3 -I -c 'import json, os; print(" ".join(json.loads(os.environ["MISSING"])))')"
           ci/ephemeral/vivado_build.sh "$RUNNER_TEMP/vivado" "${ids[@]}"
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02   # v4.6.2
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9   # v7.0.2
         with:
           name: vivado-ephemeral
           path: ${{ runner.temp }}/vivado
           retention-days: 3
           if-no-files-found: error
-      - name: Vivado's logs of a failed build
-        if: ${{ failure() }}
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02   # v4.6.2
+      # as on the local runner: the logs and reports of every core, also of a failed, cancelled or timed-out build (A41)
+      - name: Vivado's logs and reports
+        if: ${{ always() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9   # v7.0.2
         with:
-          name: vivado-failed-ephemeral
-          path: build/*/out
+          name: logs-vivado-ephemeral
+          path: |
+            build/*/out/*.log
+            build/*/out/*.rpt
+            build/*/out/wns.txt
+            build/*/stage/host/build_*/*.log
+            build/*/stage/host/build_*/*.rpt
           retention-days: 7
           if-no-files-found: ignore
 
@@ -341,13 +366,13 @@ jobs:
       image: ghcr.io/jondalar/trx64u-build@sha256:706a976b56de400970d5af3bac9358d063c1d87defe6a3630d3ed26c5bae0c08
     timeout-minutes: 20
     steps:
-      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683   # v4.2.2
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1   # v7.0.1
         with:
           ref: ${{ github.sha }}
           persist-credentials: false
       - name: git trusts the checkout
         run: git config --system --add safe.directory '*'
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093   # v4.3.0
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333   # v8.0.2
         with:
           pattern: vivado-*
           merge-multiple: true
@@ -381,7 +406,7 @@ jobs:
       CI_REF_TYPE: ${{ github.ref_type }}
       GITHUB_TOKEN: ${{ github.token }}
     steps:
-      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683   # v4.2.2
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1   # v7.0.1
         with:
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
           persist-credentials: false
@@ -391,11 +416,11 @@ jobs:
           echo "CI_HANDOFF=$RUNNER_TEMP/handoff" >> "$GITHUB_ENV"
           echo "CI_BIT_CACHE=$RUNNER_TEMP/bit" >> "$GITHUB_ENV"
           mkdir -p "$RUNNER_TEMP/handoff" "$RUNNER_TEMP/bit"
-      - uses: actions/cache@5a3ec84eff668545956fd18022155c47e93e2684   # v4.2.3
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9   # v6.1.0
         with:
           path: .sdk
           key: sdk-${{ hashFiles('sdk.pin', 'trx64.toml') }}
-      - uses: actions/cache@5a3ec84eff668545956fd18022155c47e93e2684   # v4.2.3
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9   # v6.1.0
         with:
           path: ${{ runner.temp }}/bit
           key: bit-${{ fromJSON(needs.dispatch.outputs.entries)[matrix.core] }}
@@ -407,7 +432,7 @@ jobs:
         run: ci/lane.sh "$CORE" package
       - name: 13 Deliver
         run: ci/lane.sh "$CORE" deliver
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02   # v4.6.2
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9   # v7.0.2
         with:
           name: deliver-${{ matrix.core }}
           path: ${{ runner.temp }}/handoff/deliver-${{ matrix.core }}
@@ -431,7 +456,7 @@ jobs:
     env:
       CORE: ${{ matrix.core }}
     steps:
-      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683   # v4.2.2
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1   # v7.0.1
         with:
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
           persist-credentials: false
@@ -442,15 +467,15 @@ jobs:
           echo "CI_HANDOFF=$RUNNER_TEMP/handoff" >> "$GITHUB_ENV"
           echo "CI_EMU_ROMS_CACHE=$RUNNER_TEMP/gideon-roms" >> "$GITHUB_ENV"
           echo "commit=$(sed -n 's/^GIDEON_COMMIT="\(.*\)"$/\1/p' ci/emu_kit.sh)" >> "$GITHUB_OUTPUT"
-      - uses: actions/cache@5a3ec84eff668545956fd18022155c47e93e2684   # v4.2.3
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9   # v6.1.0
         with:
           path: ${{ runner.temp }}/gideon-roms
           key: gideon-roms-${{ steps.env.outputs.commit }}
-      - uses: actions/cache@5a3ec84eff668545956fd18022155c47e93e2684   # v4.2.3
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9   # v6.1.0
         with:
           path: .sdk
           key: sdk-${{ hashFiles('sdk.pin', 'trx64.toml') }}
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093   # v4.3.0
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333   # v8.0.2
         with:
           name: deliver-${{ matrix.core }}
           path: ${{ runner.temp }}/handoff/deliver-${{ matrix.core }}
@@ -458,7 +483,7 @@ jobs:
         run: ci/lane.sh "$CORE" emu
       - name: Emulator output
         if: always()
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02   # v4.6.2
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9   # v7.0.2
         with:
           name: emu-${{ matrix.core }}
           path: ${{ runner.temp }}/handoff/emu-${{ matrix.core }}

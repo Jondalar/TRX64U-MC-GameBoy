@@ -1,6 +1,6 @@
-# Releases of a fork (D9)
+# Releases of a core (D9)
 
-A fork publishes into its own GitHub releases. Nothing goes to a shared repository unless `[releases] repository` names one.
+A repository publishes into its own GitHub releases. Nothing goes to a shared repository unless `[releases] repository` names one.
 
 ## The pre-release of a core
 
@@ -18,8 +18,7 @@ Its files:
 | File | Content |
 |---|---|
 | `<id>.cor` | the core: bitstream, app, menu record, icon (`cor_pack.py check` passed in the core lane) |
-| `manifest.json` | `version` (the `.cor`'s own, see below), `core`, `name`, `commit`, `ref`, `source`, `tag`, `files` (SHA-256 and size of each), `bitstream` (entry, its release, the bitstream's SHA-256), `sdk` (the pin) |
-| `registry-entry.json` | the registry entry of the `.cor` ([registry.md](registry.md)); its SHA-256 and size are the `.cor`'s |
+| `manifest.json` | `version` (the `.cor`'s own, see below), `core`, `name`, `commit`, `ref`, `source`, `tag`, `files` (SHA-256 and size of each), `bitstream` (entry, its release, the bitstream's SHA-256), `sdk` (the SDK that was built: the pin's, or the trial's of `[sdk] release`, from `.sdk/BUILT.json`) |
 | `SHA256SUMS` | every other file |
 
 The form is that of MultiCore's hand-over contract §1-2 ([multicore/handover-contract.md](multicore/handover-contract.md)): MultiCore
@@ -34,8 +33,9 @@ The `.cor`'s own version: `x.y.z` on a tag, `x.y.z-dev+<sha8>` otherwise (`ci/li
 ## Bitstream entries
 
 Each bitstream the pipeline or `tools/build_local.sh --publish` built is a pre-release `<prefix>bit-<id>-<key>`: `<id>.bit`, `wns.txt`,
-`timing.rpt`, `utilization.rpt`, `route_status.rpt`, `vivado.log.gz`, `key` (entry and commit), `SHA256SUMS`. The pipeline fetches them
-by key. They are never deleted by the cleanup.
+`timing.rpt`, `utilization.rpt`, `route_status.rpt`, `vivado.log.gz`, `key` (entry and commit), `SHA256SUMS`. In the log and the reports,
+Vivado's header lines that name the machine and the folder (`# Running On`, `# Current directory`, `| Host`) keep only their label
+(`ci/bits.py stage`). The pipeline fetches them by key. They are never deleted by the cleanup.
 
 ## The cleanup
 
@@ -44,7 +44,9 @@ pre-releases `<prefix><id>-<sha8>` and deletes the older ones with their tags. I
 
 ## A release
 
-A `v<x.y.z>` tag gives the pre-release `<prefix><id>-v<x.y.z>`. Turn it into a full release on GitHub by hand when you want one.
+A `v<x.y.z>` tag gives the full release `<prefix><id>-v<x.y.z>` of every core, published by the pipeline (`ci/release.py prerelease`: a tag's
+release is not a pre-release, as the table above says); nothing is turned into a release by hand. With `[registry] publish` on, the same run
+then calls the registry's publish workflow for it ([registry.md](registry.md)).
 
 ## Another releases repository
 

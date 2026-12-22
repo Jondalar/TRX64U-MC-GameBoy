@@ -7,15 +7,19 @@ Each step has its command and the result to expect.
 The reference is inside the package: `README.md` (its folders and tools) and `api.md` (the API contract). The application in depth is
 [Writing a core application](core-app-guide.md); the gateware is [Building your own core](core-guide.md). This guide does not repeat them.
 
-**The worked example** is the core `ddt_novic` ("DDT Look Ma, No VIC"), the smallest core of this repository with an app of its own:
-three TOML files and one source file. You copy it, then make it yours.
+**The worked example** is the core `nes` (Nintendo Entertainment System), a large core of this repository with an app of its own:
+three TOML files, a library of two source files and the SDK's pad library. You copy it, then make it yours. The earlier example `ddt_novic` left
+the tree with the partial cores (T284).
 
-**What was run.** The steps were run on 2026-11-28 with SDK 0.6.0 (`sdk-0.6.0-3624ec20`). The tag at each command says where:
+**What was run.** The steps were first run on 2026-11-28 with SDK 0.6.0 (`sdk-0.6.0-3624ec20`) on `ddt_novic`. Since 0.4.x every core is a
+large core ([ADR-0065](../adr/0065-large-cores-only-from-0-4.md)); on 2026-12-19 sections 4, 8 and 9 were rewritten around `nes`. Only the results marked with a
+date were re-run on `nes`. Every other figure of the old run (sizes, byte counts, host keys, pipeline links) was dropped, because it could not be re-measured.
+The tag at each command says where:
 
 | Tag | Meaning |
 |---|---|
 | **[Mac]** | Ran on a Mac (macOS 27, Apple silicon, Apple clang 21, Python 3.12, GNU Make 3.81). The result shown is the output of that run. |
-| **[CI]** | Needs the RISC-V compiler, which the Mac did not have. The command and its result are the pipeline's (`ci/lane.sh`): the SDK lane's step `test` (`tools/sdk_check.sh`) for the example, the job `ddt_novic (B)` of the run of `main-3624ec20` for the core. |
+| **[CI]** | Needs the RISC-V compiler, which the Mac did not have. The command and its result are the pipeline's (`ci/lane.sh`): the SDK lane's step `test` (`tools/sdk_check.sh`) for the example, the job of the core's lane for the core. |
 | **[Board]** | Needs the board. Not run for this guide; the keys and messages are read from the host application's code. |
 
 A starter core in a repository of its own, which only shows its menu, is planned as a later stage.
@@ -59,7 +63,8 @@ the sub-app `unzip.u2a` and `SHA256SUMS`.
 - SDL2, for the menu simulator only: `brew install sdl2` on a Mac.
 - A RISC-V GCC for 32 bit **with the newlib C library**, for the link of the app. The pipeline's build image uses the xPack
   `riscv-none-elf-gcc` 11.3.0-1, linked under the names `riscv32-unknown-elf-*`. Set `RV_PREFIX` to the prefix of yours
-  (default `riscv32-unknown-elf-`).
+  (default `riscv32-unknown-elf-`). Use that version: GCC 12 and later reject the CSR instructions of `appsvc.cc` under
+  `-march=rv32im`; the SDK builds its app with the build image's compiler only.
 - Pillow (`pip install pillow`), only for an icon given as `.png`.
 
 2.2 A RISC-V compiler without newlib does not work. Homebrew's `riscv64-elf-gcc` stops at
@@ -127,25 +132,25 @@ pipeline:
 | `tests/` | the core's units | In this repository only: the `tests` of a `[[library]]` and `tests/units.sh`, run by `tests/coreapp/run.sh`. Not in the package. |
 | `ue2emu.toml` | the emulator profile | In this repository only: the emulator step of the pipeline reads it. |
 
-4.2 `ddt_novic` compiles its descriptor into the app (`desc = "ddt_novic_desc"`) and carries its record too (`desc_record = true`).
+4.2 `nes` compiles its descriptor into the app (`desc = "nes_desc"`) and carries its record too (`desc_record = true`).
 The package's example has no descriptor in C++: its record and the library that `hooks` names are the core (package `README.md`,
 "The app of a core").
 
-1. Get the example core and its RTL from this repository. **[Mac]**
+1. Get the core and its RTL from this repository. **[Mac]**
 
    ```sh
    git clone --depth 1 --branch main --filter=blob:none --sparse https://github.com/Jondalar/TRX64U-MultiCore.git trx64mc
-   git -C trx64mc sparse-checkout set cores/ddt_novic cores/ddt_mandel/trx host
-   ls trx64mc/cores/ddt_novic/app
+   git -C trx64mc sparse-checkout set cores/nes host
+   ls trx64mc/cores/nes/app
    ```
 
-   Result: `desc.toml gateware.toml lib sdk.toml tests ue2emu.toml`. The RTL (`cores/ddt_novic`, `cores/ddt_mandel/trx`, `host`) is for section 8.
+   Result: `desc.toml gateware.toml lib rtl_check_sources.tcl sdk.toml tests ue2emu.toml`. The RTL (`cores/nes`, `host`) is for section 8.
 
 2. Copy the four parts into the folder of your core. **[Mac]**
 
    ```sh
    mkdir mycore
-   cp -R trx64mc/cores/ddt_novic/app/{sdk.toml,gateware.toml,desc.toml,lib} mycore/
+   cp -R trx64mc/cores/nes/app/{sdk.toml,gateware.toml,desc.toml,lib} mycore/
    ```
 
    Result: `mycore/` holds `desc.toml gateware.toml lib sdk.toml`.
@@ -159,6 +164,28 @@ The package's example has no descriptor in C++: its record and the library that 
    When the record carries the TOML A, the app reads the ID and the build word from the identity block of the running bitstream at
    the start. When they are not the record's, the core stays held (`api.md` 6.14.13).
 
+4.3 A cartridge console, with ROMs, media and pads. A console with ROMs the user brings, a media slot and pads adds three kinds of declaration (the `nes` files of 4.2 have the slot and the pad, not the ROMs); the
+Neo Geo (`cores/neogeo/app`) has all three, in two forms that say the same thing: `desc.toml` (the record) and
+`lib/neogeo.cc` (`const CoreDesc neogeo_desc`, named by `[app] desc = "neogeo_desc"` in `sdk.toml`, with `desc_record = true`).
+
+| What | In `desc.toml` | In the library (`CoreDesc` field) | Code behind it |
+|---|---|---|---|
+| ROMs the user brings | `[[rom]]`: `role`, `names` (every file name accepted; a Commodore core adds VICE's names), `sizes`, `required`, `put_op` (the Neo Geo adds `set`, the BIOS it is) | `RomSpec roms[]` | `put_op` is an operation that takes the file as a blob and writes it to the core: `op_put_bios_mvs` checks the size (131,072 bytes) and writes it to the DDR2 with `ddr_write` |
+| The media slot and its file types | `[[media]]` (`name`, `state`, `exts`, `mount`, `empty_tasks`, `mounted_tasks`), one `[[filetype]]` with `[[filetype.action]]` per extension, `[mount]` `names` | `MediaSlot media[]`, `FileType filetypes[]`, `MountSlots` (`slot_spec`, `slot_mount`, `slot_eject`) | the operations `neogeo.run` (a `.neo` file) and `neogeo.run_dir` (a set from a folder), and the state `neogeo.cartridge.image` that names the loaded cartridge, all added in the `register` hook (`neo_register`) |
+| Pads | `[pad]`: `output = "registers"`, `regs` (one register of the machine per player), `buttons`, `default`; `caps` has `"pad"` | `PadSpec` | `needs = ["pad"]` on the core's `[[library]]` and a `[[library]] name = "pad"` with the SDK's pad sources (`pad.cc`, `hidpad.cc`, `pad_ops.cc`, `padwiz.cc`, `xinput.cc`, `usb_xinput.cc`, `pad_exports.cc`, `pad_board.cc`); the core's service operation (`neogeo.service`, every 16 ms) calls `pad_pace` |
+
+Also in `cores/neogeo/app/lib`: `hk_defaults.h`, the core's own copy of the default hotkey map (`[hotkeys]`, `&hk_console`), the hooks
+`init` and `release` (`neo_init`, `neo_release`), and `neoset.cc`, the reader of `.neo` files and ROM sets.
+
+How a cartridge reaches the core is the core's choice. The Neo Geo reads the files in steps (`neo_load_begin`, `neo_load_step` in `neoset.cc`) and writes
+the converted data to the DDR2, where the core reads its ROM space (`NEO_W_ROM` and the offsets next to it in `neogeo_regs.h`). It tells the core where each
+area is with base registers (`NEO_ROM_BASE`, `NEO_V1_BASE`, `NEO_IMG_BASE` and others, written in `neo_init`). The app writes only what the TOML A names; the register addresses come from the TOML A, never from the C++.
+
+The BIOS and every cartridge image are the user's: no ROM or image goes into a repository, a `.cor` or a package.
+Build and check this the way sections 5 to 8 do; the `tests` line of `cores/neogeo/app/sdk.toml` names the units a core of this kind has (the descriptor and the
+loader against a model of the register block, the record compiled from `desc.toml`, the mount slot kept in the `.cfg`, the pad word written from a USB pad,
+every menu key against its golden), and `cores/neogeo/app/tests/units.sh` runs them.
+
 ## 5. Build the app
 
 1. Compile the description against the `[sizes]` of the TOML B. **[Mac]**
@@ -168,7 +195,7 @@ The package's example has no descriptor in C++: its record and the library that 
    python3 $SDK/tools/descrec.py compile mycore/desc.toml out/desc.bin --maps $SDK/maps --sizes mycore/sdk.toml
    ```
 
-   Result: no output, `out/desc.bin`, 507 bytes. It is byte for byte record 6 of the published `ddt_novic.cor`.
+   Result: no output and `out/desc.bin`. For `cores/nes/app/desc.toml` with its `sdk.toml` (2026-12-19) the record is 1,322 bytes.
 
 2. Generate the tables without a link. **[Mac]**
 
@@ -187,15 +214,16 @@ The package's example has no descriptor in C++: its record and the library that 
    RV_PREFIX=riscv32-unknown-elf- python3 $SDK/tools/app_build.py build --sdk $SDK --toml-b mycore/sdk.toml --out out --src mycore/lib --record out/desc.bin
    ```
 
-   Result: `out/app.bin` (the image the `.cor` takes), `out/app.elf`, `out/app.map`. The pipeline's `ddt_novic` app is 1,308,796 bytes.
+   Result: `out/app.bin` (the image the `.cor` takes), `out/app.elf`, `out/app.map`. The size of the app was not re-measured for this guide.
 
 5.1 Inside this repository a core's app is built with `tools/sdk_core_app.sh <package .tar.gz> <core id> <out dir> [--no-link]`. It
 unpacks the package, compiles `cores/<id>/app/desc.toml`, runs `app_build.py build`, links, and checks the link map against the TOML B
 (`tools/libtab.py mapcheck`). `--no-link` stops after the `--dry-run`: that is step 5 (`needs`) of a core's lane in the pipeline;
 the full run is step 6 (`build`).
 
-- `--no-link` **[Mac]**: `sdk_core_app: ddt_novic: generated, not linked (--no-link)`.
-- The full run **[CI]**: `sdk_core_app: ok: ddt_novic: 1308796 bytes from trx64-sdk-0.6.0, blocks: cart_regs icap_id icap_data icap_enable icap_count partition audio_master ident irq ddr_cal geom machine video , link map checked`.
+- `--no-link` **[Mac]**: `sdk_core_app: <core>: generated, not linked (--no-link)`.
+- The full run **[CI]**: `sdk_core_app: ok: <core>: <n> bytes from trx64-sdk-<version>, blocks: ..., link map checked`. The byte count and the block list
+  of the 2026-11-28 run (`ddt_novic`) are dropped: that core left the tree and the figure was not re-measured.
 
 ## 6. Check the menu in the menu simulator
 
@@ -227,8 +255,50 @@ cp $SDK/maps/*.map.toml $M/app/sdkpkg/maps/
    $SDK/bin/menusim --desc mycore/desc.toml --keys F1 --shot menu-f1.png
    ```
 
-   Result: `menusim: ddt_novic (DDT Look Ma, No VIC), mode 1080p 1920x1080, menu mycore/desc.toml`,
-   `key F1 -> area 0 tab 0 "Home" row 0`, and `menu-f1.png`: the Home page with the title, `352 x 200, scale 3` and the task `Reset`.
+   Result: the line `menusim: <name> (<title>), mode 1080p 1920x1080, menu mycore/desc.toml` and `menu-f1.png`: the Home page of your core. The line and
+   the numbers of the picture of the 2026-11-28 run (`ddt_novic`, no longer in the tree) were not re-measured and are not repeated.
+
+6.3 A tour of your core's menu (base 4.1, SDK 0.6.1, which also brings the menu simulator's `--tour` and `IDS`). A core can ship a tour: a small
+panel over the real menu that marks one element per step (`api.md` 9.9). The application plays it at the core's first start and from F8 > Support > Menu tour.
+It is the file `tours/menu.toml` of the core's folder on the card; pack it into record 8 with `cor_pack.py --files DIR`, where `DIR/tours/menu.toml` is the file.
+
+1. Find the ids of the rows you want to mark: the key `IDS` prints the UI service's id of every row of the page and the tabs of the area. **[Mac]**
+
+   ```sh
+   $SDK/bin/menusim --desc mycore/desc.toml --keys IDS
+   ```
+
+   Result: one line per row, with its id, for example `item:task:reset`. A step names the row as `anchor = "item:task:reset"`.
+
+2. Write `mycore/files/tours/menu.toml`: a `title`, then one `[[step]]` per step (`type` `mark` or `do`, `text`, `anchor`, `goto`, `wait`, `allow`).
+
+   ```toml
+   title = "Menu tour"
+
+   [[step]]
+   type = "mark"
+   goto = "F1"
+   anchor = "item:task:reset"
+   text = ["Reset starts the machine again."]
+
+   [[step]]
+   type = "do"
+   anchor = "nav:F8"
+   wait = ["area:8"]
+   text = ["Press F8 for the system page."]
+   ```
+
+3. Play it as the first start does, press keys, write a picture. **[Mac]**
+
+   ```sh
+   $SDK/bin/menusim --desc mycore/desc.toml --tour mycore/files/tours/menu.toml --first-start --keys RETURN --shot tour-2.png
+   ```
+
+   Result: `[core] tour: tours/menu.toml from the card, 2 steps`, and `tour-2.png`: the rail item F8 in a frame, the panel `Menu tour 2/2`
+   with the text, and the key bar `F8    RETURN skip    LEFT back    <- ends`. A line `[core] tours/menu.toml line N: ...; the step runs without it`
+   names an anchor or a key the application does not know; the step is then shown without it.
+
+4. Pack the file with the core: add `--files mycore/files` to the `cor_pack.py pack` command of 9.2.
 
 ## 7. Test natively
 
@@ -275,95 +345,65 @@ and built by `cores/<id>/app/tests/units.sh` inside the shared harness `tests/co
 ## 8. Check the TOML A against the RTL
 
 8.1 `rtl_check.py check` runs the I/O request through the VHDL and Verilog of the design and compares every block and property of the
-TOML A with what the RTL decodes. For a partial core, `--bus` names the five ports of the core window and `--window` the part of the
-I/O space the host hands to it. `--design` is the folder the paths of `--list` start from (`host/`). `api.md` 6.14.16 to 6.14.24 has the rules.
+TOML A with what the RTL decodes. A core's registers sit in the core window of the I/O space: `--bus` names the five ports of the core's
+top and `--window` the part of the I/O space the window covers. `--design` is the folder the paths of `--list` start from (`host/`).
+`api.md` 6.14.16 to 6.14.24 has the rules.
 
 1. Run it on your core. **[Mac]**
 
    ```sh
-   python3 $SDK/tools/rtl_check.py check --design trx64mc/host --list ../cores/ddt_novic/core_sources.tcl \
-       --top layer2_ddt_novic \
-       --bus layer2_ddt_novic:write=cw_we,read=cw_re,address=cw_addr,data=cw_wdata,response=cw_rdata \
+   python3 $SDK/tools/rtl_check.py check --design trx64mc/host --list ../cores/nes/app/rtl_check_sources.tcl \
+       --top layer2_nes \
+       --bus layer2_nes:write=cw_we,read=cw_re,address=cw_addr,data=cw_wdata,response=cw_rdata \
        --window 0x101A0000:0x10000 --toml-a mycore/gateware.toml --maps $SDK/maps
    ```
 
-   Result when every block holds: `rtl_check: <n> block(s), <m> properties agree with the RTL of <design>`, exit 0.
-   For `ddt_novic` SDK 0.6.0 reports one finding and exits 1:
-
-   ```
-   rtl_check: block geom, property lines (dir r): byte +0x1 (0x101A0036) has no read in the RTL
-   rtl_check: 1 finding(s)
-   ```
-
-   The RTL answers `GEOM_LINES[15:8]` there, which is 0 for 200 lines; the check counts a byte that answers the constant 0 as no read.
+   Result when every block holds: `rtl_check: <n> block(s), <m> properties agree with the RTL of <design>`, exit 0. Run on `cores/nes/app/gateware.toml`
+   in this tree (2026-12-19) it printed `rtl_check: 9 block(s), 27 properties agree with the RTL of host`. The list `rtl_check_sources.tcl` of
+   a core names the files of the core and nothing of the host; the host's own files come from `--design`.
 
 8.2 In this repository each core's lane checks the byte addresses with `tools/toml_a_list.py check <core>` (step 4, `compare`). It is not
-in the package. **[Mac]**: `toml_a_list: ddt_novic: PASS (43 TOML A bytes, 43 decoded bytes) in 0.22 s`.
+in the package. **[Mac]** (2026-12-19): `toml_a_list: nes: PASS (75 TOML A bytes, 75 decoded bytes) in 0.05 s`.
 
 ## 9. Pack the `.cor`
 
-9.1 A `.cor` holds the core's bitstream, the app image, the description record and the icon. Its bitstream comes from building the
-gateware ([Building your own core](core-guide.md)):
+9.1 A `.cor` holds the core's bitstream, the app image, the description record and the icon. Its bitstream is the full bitstream of your core's own Vivado build ([Building your own core](core-guide.md)): `<id>_mono.bit`. This repository's pipeline publishes it as the pre-release `bit-mono-<id>-<key>`. Pack it with `pack-large` (package `README.md`, "Build a `.cor`"). `cor_pack.py` has no `pack` for a partial bitstream and no `hostkey`: a core of 0.3.x cannot be built any more.
 
-- A **partial** core is routed against one host in this repository's pipeline. Each routing is published as a pre-release
-  `bit-core-<id>-<key>` with `<id>_partial.bit` and `<id>_full.bit`; its `manifest.json` names the `host_key`. Pack it with `pack`.
-- A **large** core is one full bitstream (`<id>_mono.bit`, pre-release `bit-mono-<id>-<key>`). Pack it with `pack-large`
-  (package `README.md`, "Build a `.cor`").
+9.2 The steps below were not run for this guide: the Mac has no RISC-V compiler for `out/app.bin` and the repository has no bitstream of `nes` outside the pipeline. The options are read from `cor_pack.py pack-large -h`.
 
-9.2 On the Mac, `out/app.bin` was the app record of the published `ddt_novic.cor` of `main-3624ec20`, the pipeline's link of the same
-commit. Packed with `--version 0.1.0-dev+3624ec20`, the result was byte for byte the published `ddt_novic.cor`.
-
-1. Get the bitstreams and read the host key from the full bitstream. **[Mac]**
+1. Check the heap that the app and its libraries keep. **[Mac]**
 
    ```sh
-   mkdir bits && cd bits
-   B=https://github.com/Jondalar/trx64mc-builds/releases/download/bit-core-ddt_novic-62030a6e99a95682
-   curl -LO $B/ddt_novic_partial.bit
-   curl -LO $B/ddt_novic_full.bit
-   curl -LO $B/SHA256SUMS
-   shasum -a 256 -c SHA256SUMS --ignore-missing
-   cd ..
-   python3 $SDK/tools/cor_pack.py hostkey bits/ddt_novic_full.bit
+   python3 $SDK/tools/cor_pack.py heap out/app.bin --core mycore --sizes mycore/sdk.toml --heap 0
    ```
 
-   Result: `ddt_novic_full.bit: OK`, `ddt_novic_partial.bit: OK`, then the host key `ce06145b`.
+   `--heap 0` gives the app the memory left behind its image. The last line names the bytes the libraries keep and the bytes left.
 
-2. Check that the app and the heap its libraries keep fit. **[Mac]** (with the app of 9.2)
+2. Pack. **[Mac]**
 
    ```sh
-   python3 $SDK/tools/cor_pack.py heap out/app.bin --core ddt_novic --sizes mycore/sdk.toml --heap 0
+   python3 $SDK/tools/cor_pack.py pack-large -o mycore.cor --id NES_ --name "Nintendo Entertainment System" --version 0.1.0 \
+       --bit bits/nes_mono.bit --app out/app.bin \
+       --sizes mycore/sdk.toml --heap 0 --desc mycore/desc.toml --icon trx64mc/cores/nes/logo/icon.rgb565
    ```
 
-   Result: three lines, the last `heap (ddt_novic): libraries keep 0 of 11494288 bytes, 11494288 left`. `--heap 0` gives the app the
-   memory left behind its image.
+   Use your own `--id` (the `id` of `desc.toml`), `--name` and `--version`.
 
-3. Pack. **[Mac]** (with the app of 9.2)
+3. Check the bundle. **[Mac]**
 
    ```sh
-   python3 $SDK/tools/cor_pack.py pack -o ddt_novic.cor --name "DDT Look Ma, No VIC" --version 0.1.0 \
-       --partial bits/ddt_novic_partial.bit --app out/app.bin --host-key ce06145b \
-       --sizes mycore/sdk.toml --heap 0 --desc mycore/desc.toml --icon trx64mc/cores/ddt_novic/logo/icon.rgb565
+   python3 $SDK/tools/cor_pack.py check mycore.cor
    ```
 
-   Result: the three heap lines and `ddt_novic.cor: 2308808 bytes`.
-
-4. Check the bundle. **[Mac]**
-
-   ```sh
-   python3 $SDK/tools/cor_pack.py check ddt_novic.cor --contract 2 --host-key ce06145b
-   ```
-
-   Result: the manifest (`"name": "DDT Look Ma, No VIC"`, `"host_key": "ce06145b"`, `"contract": 2`, sizes and SHA-256), exit 0.
+   The manifest is printed: name, version, sizes and SHA-256. The exit code is 0 for a good bundle.
 
 ## 10. Put it on the board and start it
 
-10.1 A partial core starts only on the host it was routed against. Install the host of the same pipeline run (here the package
-`main-3624ec20`; [Manual](../manual/02-installation.md), chapter 2). The header chip `host` shows the host's version; a test build also
-shows its key (`host <version> / <key>`).
+10.1 Every core starts by IPROG from the flash drive's scratch file; the host writes the bitstream there on each start of a core that differs from the file ([ADR-0058](../adr/0058-full-bitstream-cores-by-iprog-from-a-flash-file.md)). Any host of 0.4.x starts your `.cor`. Install the host first ([Manual](../manual/02-installation.md), chapter 2). The header chip `host` shows the host's version. Not run for this guide.
 
-1. Copy `ddt_novic.cor` into the folder `cores` of a USB stick or an SD card. **[Board]**
-2. Open the host menu. Press **F3**. Open the medium and the folder `cores`. Select `ddt_novic.cor`. **[Board]**
-3. Press **A**. The note line says `DDT Look Ma, No VIC is in the boot menu`. (**S** starts the file once without adding it.) **[Board]**
+1. Copy `mycore.cor` into the folder `cores` of a USB stick or an SD card. **[Board]**
+2. Open the host menu. Press **F3**. Open the medium and the folder `cores`. Select `mycore.cor`. **[Board]**
+3. Press **A**. The note line says `<name> is in the boot menu` (`host_core_flow_fileops.cc`). (**S** starts the file once without adding it.) **[Board]**
 4. Press **F1**. Select the entry. Press **RETURN**. The core starts. **[Board]**
 
 ## 11. Where it goes wrong
@@ -372,14 +412,14 @@ shows its key (`host <version> / <key>`).
 |---|---|---|---|
 | `make[1]: riscv32-unknown-elf-g++: No such file or directory` and `app_build: the link of the app failed` | 3, 5 | No RISC-V compiler under that prefix | Install one (2.1), set `RV_PREFIX` |
 | `fatal error: stdint.h: No such file or directory` | 3, 5 | A RISC-V compiler without newlib (Homebrew `riscv64-elf-gcc`) | Use a compiler with newlib (2.1) |
+| `csrc mstatus: extension zicsr required` | 3, 5 | GCC 12 or later (xPack 12 and up) | Use the build image's compiler, xPack 11.3.0-1 (2.1) |
 | `FileNotFoundError: [Errno 2] No such file or directory: 'out/desc.bin'` | 5 | The folder `out` does not exist | `mkdir -p out` first |
-| `app_build: the source ddt_novic.cc of a library of mycore/sdk.toml is in the package's base/ and in none of (no --src)` | 5 | `--src` is missing | Name the folder of your sources: `--src mycore/lib` |
-| `sdk_core_app: FAILED: no riscv32-unknown-elf-gcc: the app of ddt_novic is linked with the compiler of the build image` | 5.1 | The repository's script without `--no-link` and no compiler | `--no-link`, or a compiler |
+| `app_build: the source nes.cc of a library of mycore/sdk.toml is in the package's base/ and in none of (no --src)` | 5 | `--src` is missing | Name the folder of your sources: `--src mycore/lib` |
+| `sdk_core_app: FAILED: no riscv32-unknown-elf-gcc: the app of nes is linked with the compiler of the build image` | 5.1 | The repository's script without `--no-link` and no compiler | `--no-link`, or a compiler |
 | `srclist: tools/core_toml.py lanes failed` | 6 | SDK 0.6.0: the simulator lacks `tools/core_toml.py` and a `cores` folder | 6.2 |
 | `descrec: .../menusim/coreapp/gateware/shared.toml: .../menusim/app/sdkpkg/maps: No such file or directory` | 6 | SDK 0.6.0: the simulator lacks the module maps | 6.2 |
 | `fatal error: '../../host-app/software/components/u64_str.h' file not found` | 6 | SDK 0.6.0: the simulator lacks `u64_str.h` | 6.2 |
 | `menusim: SDL2 not found - brew install sdl2` | 6 | No SDL2 (from the code, not seen) | Install SDL2 |
 | `rtl_check: block ..., property ... (dir r): byte +0x1 (...) has no read in the RTL` | 8 | The RTL does not read that byte, or answers a constant 0 there | Change the property or the RTL until the check passes |
-| `refused: routed against host <key>, this host is <key>` | 10 | The partial was routed against another host (from the code) | Take the routing of your host's key, or install that host |
-| `refused: built for another host contract` | 10 | The host has another contract (from the code) | Take the `.cor` and the host of one release |
+| `Partial core from 0.3.x: get its large version in F5 Download.` | 10 | The `.cor` holds a partial bitstream (a 0.3.x core). The host refuses it and stages nothing (`coreapp/src/cor.cc`) | Build the core as a large core (section 9) |
 | `The bitstream says it is the core <id>, this core's description is for <id>. They do not belong together. The core stays held.` | 10 | `[core] id` and the identity block of the bitstream differ (from the code) | Make them equal (4.1, step 3) |

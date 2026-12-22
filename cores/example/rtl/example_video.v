@@ -14,7 +14,7 @@ module example_video (
     input  wire        cpu_clk,
     input  wire        hold,                        // cpu_clk: the app's reset hold (CTRL b0)
     input  wire        halt,                        // cpu_clk: Freeze
-    input  wire [1:0]  pattern,                     // cpu_clk: CTRL b3:2, quasi static
+    input  wire [1:0]  pattern,                     // cpu_clk: PICTURE b1:0, quasi static
     input  wire        mclk,
     input  wire        mclk_rst,
     output reg  [15:0] rgb565 = 16'd0,

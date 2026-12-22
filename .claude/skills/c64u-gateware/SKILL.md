@@ -3,49 +3,52 @@ name: c64u-gateware
 description: Working method for FPGA gateware of a TRX64U core (C64U / U64 Elite II, XC7A50T, Vivado 2024.1) - VHDL/Verilog changes in cores/<id>/ and the blocks, routing and timing failures, LUT and block-RAM budget, bitstream entries and pre-releases, board tests over JTAG. Use before changing a core's gateware, before pushing a commit that moves a bitstream key, and when a Vivado run fails.
 ---
 
-> Copy of TRX64U-MultiCore `.claude/skills/fpga-gateware/SKILL.md` (T279 skill 1, T279.1 D12). The source is kept there; this copy is renewed by `tools/sync_from_multicore.py`. Paths below are MultiCore's tree: here the host files are `blocks/host/`, a core is `cores/<id>/` (docs/upstream/layout.md), and there is no private builder (docs/upstream/pipeline.md). The section "Host contract or example" and the two RAM traps at the end of section 3 are this repository's own. The rest is MultiCore's maintainer text and is not rewritten here: DFX partials, `host/layers.txt`, `ci/plan.py`, the builder, the benches (section 6), the CI and release operations (sections 7 and 8), the person it names and the numbered runs are MultiCore's own. Here every core is a large core and the host is no partition.
+> Copy of TRX64U-MultiCore `.claude/skills/fpga-gateware/SKILL.md` (T279 skill 1, T279.1 D12). The source is kept there. Paths below are MultiCore's tree: here the host files are the staged `host/` (the foundation's blocks: `blocks.pin`), a core is `cores/<id>/` (docs/upstream/layout.md), and there is no private builder (docs/upstream/pipeline.md). The section "Host contract or example" and the two RAM traps at the end of section 3 are this repository's own. The rest is MultiCore's maintainer text and is not rewritten here: DFX partials, `host/layers.txt`, `ci/plan.py`, the builder, the benches (section 6), the CI and release operations (sections 7 and 8), the person it names and the numbered runs are MultiCore's own. Here every core is a large core and the host is no partition.
 
 # FPGA gateware in TRX64U-MultiCore: how we work
 
-Started with the T79 DFX work (2026-10-11/12), carried on through T94-T121 (to 2026-10-23). The machine is the
+Started with the T79 DFX work (2026-10-11/12), carried on through T94-T121 and T284 (2026-12-19: no DFX any more). The machine is the
 evidence: the code, the Vivado reports, the bench output and the board. Comments and prose are third choice.
 
 ## Host contract or example (this repository: read this first)
 
 Two kinds of file, and the kind decides what you do with it.
 
-- **The host's contract: do not edit, do not copy.** `blocks/host/`, `blocks/common/`, `blocks/gideon/`, `blocks/icepi/`, `blocks/tools/` (MultiCore's
-  files, changed only in MultiCore; a core that must differ puts a copy in `cores/<id>/override/`), the 247 ports of `layer2`
-  (`blocks/contract/layer2_ports.txt`), the register window `cw_*` at 0x101A0000, the DDR2 ports `c_*`/`e_*`, the halt rule below and the `[video]`
+- **The host's contract: change it only on purpose.** `host/`, `cores/common/`, `vendor/gideon/`, `vendor/icepi/`, `tools/` (copies of the foundation's blocks; a core that must differ has its own version in `cores/<id>/host/` and a row in `stage.toml`), the 247 ports of `layer2`
+  (`contract/layer2_ports.txt`), the register window `cw_*` at 0x101A0000, the DDR2 ports `c_*`/`e_*`, the halt rule below and the `[video]`
   rules of the frame buffer (row stride = `[video] w` x 2 bytes for RGB565, rows 16-byte aligned, `nbuf` buffers at `fb_base + n x fb_stride`,
   `latest`/`seq`: `docs/upstream/core-guide.md`, "The frame buffer the host reads").
 - **The example's own: copy, rename, change.** Everything in `cores/example/` (`layer2_example.v`, `rtl/example_*.v` = register block, frame writer,
-  raster, picture, clock load, `sim/l2/`, `app/`). The picture path and the registers belong to your core; the example shows one way and states
-  its fixed assumptions (352 x 200, 704 bytes a row, four buffers) in the first lines of its RTL files, `layer2_example.v`, `app/desc.toml` and `app/lib/example.cc`. `tools/new_core.py` gives a new core its own
+  raster, picture, clock load, JTAG read, `sim/l2/`, `app/`). The picture path and the registers belong to your core; the example shows one way and states
+  its fixed assumptions (352 x 200, 704 bytes a row, four buffers) in the first lines of its RTL files, `layer2_example.v`, `app/desc.toml` and `app/lib/example.cc`. `trx64mc-cli init` gives a new core its own
   renamed copies; change those, never assume a file under `cores/example/` is shared infrastructure.
-- **Halt rule.** Never OR `app_pause` into a halt. It is a gate: `app_pause = gate_frz && !machine_ctl[4]` (`blocks/host/top.v:1289`), 1 on the board
+- **Halt rule.** Never OR `app_pause` into a halt. It is a gate: `app_pause = gate_frz && !machine_ctl[4]` (`host/top.v:1289`), 1 on the board
   the whole time, so the machine is held from power-on. The app's stop already arrives in `c64_halt_req = machine_ctl[3] | (app_stop & app_pause)`
   (top.v:1293). The halt line is `c64_halt_req | mc_halt_s[1] | machine_ctl[1] | ctrl[1]` (`layer2_example.v`). Only a bench of `layer2_<id>.v` with the
   host's side of its ports sees this fault (`cores/<id>/sim/l2/l2.sh`; its control with `| app_pause` must fail).
 
 ## 0. The tree and its rules (T94)
 
-- `host/` = layer 1 (floorplan, boot ROM, `core.tcl`), **frozen**: no change without Alex's explicit go;
-  `bash tools/host_pin.sh --check` before every commit. `contract/` = the partition's ports (247) and version.
-- `cores/<name>/` = one core: `layer2_<name>.v`, `core_sources.tcl` (sets `l2_dcp`), `core.toml` (id, version, contract,
-  app, `experimental`). `cores/common/` = IEC bus and 1541 drive shared by several cores.
-- Vivado runs with `host/` as working directory: paths in Tcl are relative to it.
-- The host is routed with the reference core `c64ref` (build only, never shipped); every other core against the cached host
-  checkpoint.
+- `host/` = the host: one flat full bitstream (T284). The boot ROM, the menu, the platform blocks and no machine. It has no
+  partition, no floorplan, no pblock and no contract. Built by `ci/bitstream.sh c64u --lane host` (`build_host` in `ci/lib.sh`,
+  `host/build.tcl`). Change it only with Alex's go.
+- `cores/<name>/` = one core. Every core is a large core: its own full bitstream, built by `ci/bitstream_mono.sh` from
+  `cores/<name>/mono/` (`build_mono.tcl`, the core's `mono_env`). `core.toml` = id, version, app, `experimental`, sources.
+  `cores/common/` = IEC bus, 1541 drive and shared modules several cores read.
+- A large core builds from its own copy of the host files (`cores/<id>/mono/host/`, `tools/check_large_copies.py`). The copies
+  keep dead decoupler signals from the DFX time (T284 D7). **Nothing that a large core's key reads may change** without a new
+  build of that core: `tools/vivado_lib.tcl` (hashed raw), `cores/<id>/mono/**`, the `shared:` files of `host/layers.txt`.
+- Vivado runs with `host/` (host build) or the core's `mono/` folder as working directory: paths in Tcl are relative to it.
+- There is no reference core and no null core. The host shows no picture of its own: its pixel layer runs a dummy raster.
 
 ## 1. Read, compare, plan. Runs only verify
 
 A Vivado run costs 10-30 min on the builder; a wrong guess costs the next one too. Before a push:
 
-1. List what the change touches: every module, every signal across the DFX edge, every RAM.
+1. List what the change touches: every module, every signal across a module edge, every RAM.
 2. Read each consumer of a changed signal (who samples it, with which valid/ack/enable, in which clock). Write the
    comparison down (signal, consumer, needs, what the change gives).
-3. Estimate the cost: LUT/FF per module, which pblock it lands in.
+3. Estimate the cost: LUT/FF per module, and the device total of the build it lands in.
 4. Plan the check: which report line, bench line or board observation proves it.
 
 Never iterate by trying directives or flags at random ("lotto"), never "poke" on the board to find a cause. If a run
@@ -54,20 +57,17 @@ series of experiments.
 
 ## 2. Budget and density
 
-- The budgets come from the floorplan: `T79_FLOOR` in `ci/vivado.env` picks the pblocks of `host/build.tcl`. Read the LUT,
-  RAMB36 and DSP of `pb_l1` (host) and `pb_l2` (core) there and in the last green run's utilisation report before planning.
-  Routing against the fixed host was reliable up to about 80 % LUT of `pb_l2`; above that a result depends on the build.
-- Routing failures were always density inside a pblock, never the number of partition pins.
-- **Above about 80 % LUT a pblock routes by luck.** `pb_l1` (host) at 14,174 of 17,400 LUT (81.5 %) routed in 6 min on 2026-12-01;
-  the same design plus a 10-line change did not route on 2026-12-04 (overlapping nodes 12,923 -> 8,818 -> 5,777 -> 9,048 over four
-  passes, WNS -1.84 ns), while the placer reported no congested window above level 5: density everywhere, no hot spot. Any host change
-  can flip it. Room comes from the floorplan (T283 D4: a tooth X36-45 of rows 50-99 from `pb_l2`, which keeps its BRAM columns), never
-  from directive lotto. Watch `Number of Nodes with overlaps`: a pass that climbs back to thousands after falling to hundreds is not
-  converging; cancel instead of waiting for the 150-min host limit (`ci/lib.sh vivado_limited`, the conflict report only prints when
-  route_design itself gives up).
-- **c64ref, the reference core, must stay about as large as the real DFX cores** (largest atari800, 7,157 LUT in `pb_l2`): it was 8,887
-  with its drive and crowded the shared routing. Slim it only by stubs that keep every crossing pin on a register (T283 D4 drive stub),
-  never by cutting pins loose (2026-11-26: every DFX core then missed timing by 1.4-1.6 ns).
+- The budget of a build is the device (XC7A50T) minus what the design already uses: read the LUT, RAMB36 and DSP lines of the
+  last green run's utilisation report for the host or the core before planning. The host is one flat build, so its density is
+  the whole device's. Routing results depend on the build above about 80 % LUT; no run is "safe" by margin alone.
+- Routing failures were always density, never the number of crossing signals.
+- History (DFX time, 2026-12-01..04, kept as the measurement): **above about 80 % LUT a region routes by luck.** `pb_l1` (host)
+  at 14,174 of 17,400 LUT (81.5 %) routed in 6 min; the same design plus a 10-line change did not route (overlapping nodes
+  12,923 -> 8,818 -> 5,777 -> 9,048 over four passes, WNS -1.84 ns), while the placer reported no congested window above level 5.
+  Room came from the floorplan then, never from directive lotto. Watch `Number of Nodes with overlaps`: a pass that climbs back
+  to thousands after falling to hundreds is not converging; cancel instead of waiting for the limit (`ci/lib.sh vivado_limited`).
+- History: the reference core `c64ref` had to stay as large as the real DFX cores, and cutting crossing pins loose made every DFX core
+  miss timing by 1.4-1.6 ns (2026-11-26). Both are gone with the partition (T284).
 - Device facts (prjxray tilegrid of xc7a50t): clock region X1 starts at slice X36; region rows are slice rows 0-49 / 50-99 / 100-149;
   BRAM column 0 between X7|X8, column 1 X47|X48, column 2 X57|X58; DSP column 0 X11|X12, column 1 X53|X54.
 - Measure before guessing: per-module utilisation from `utilization_hier_synth.rpt`, compared with the last green run.
@@ -85,7 +85,7 @@ series of experiments.
   `ghdl -a --std=93c -fsynopsys -fexplicit -frelaxed-rules` in the container before pushing.
 - Verilog: a signal used before its declaration is an implicit net. Lint with yosys (`-noautowire` / `check -assert`).
 - Holding a register in reset blocks software that writes and polls it: reset once on an edge, do not hold.
-- A partial bitstream reinitialises the core's block RAM: ROMs and RAM start empty; the application writes the ROMs.
+- A core's full bitstream initialises its block RAM from the bitstream: ROMs and RAM start as built; the application writes what it loads at run time.
 - **A RAM written at a byte part select of variable position builds one bit wide per block RAM**: `mem[a][8*i +: 8] <= d` with `i` not a constant
   (a GBA core: 163 RAMB18 of 150, its 16 KiB cache alone 128; Vivado then moved other memories to LUT RAM). Write byte enables with constant
   indices: `for (k = 0; k < 4; k = k + 1) if (be[k]) mem[a][8*k +: 8] <= d[8*k +: 8];`.
@@ -138,14 +138,13 @@ fourth clock costs speed (T248). Then shorten the logic.
   operands, all carries and modes), pseudo-random inputs for the rest. Then one Vivado run. T248 §5 has the result of the
   c64scpu case.
 
-## 5. DFX specifics (7-series)
+## 5. Host and core interfaces (7-series)
 
-- Partition pins are routing nodes, not flip-flops. The edge is the contract (`contract/`); a core never adds a port.
-- The host must not trust the core while a partial loads: the decoupler gates requests, enables, acks, toggles,
-  resets and pins; state that locked onto the old core relocks after release.
+- There is no partition any more (T284): no partition pins, no decoupler, no `contract/`, no partial bitstream.
 - Every non-C64 core draws into a DDR2 frame buffer of the host's pixel layer through `e_*` (RGB565, `*_pixw`); the
-  C64 cores (`c64ref`, `c64u`, `c128`, `c64scpu`) use the host's vic_scaler (T119). A core that leaves `pix_*` idle still feeds the scaler a free
+  C64 cores (`c64u`, `c128`, `c64scpu`) use the host's vic_scaler (T119). A core that leaves `pix_*` idle still feeds the scaler a free
   running dummy raster so it locks.
+- History: the old DFX edge (247 ports, decoupler, `tools/host_pin.sh --check`) is in the T79/T94 specs.
 
 ## 6. Simulation benches
 
@@ -171,8 +170,8 @@ fourth clock costs speed (T248). Then shorten the logic.
 
 - Only the coordinator pushes, only when no run is in progress or waiting; check the previous run's result first.
 - **Plan scope decides what builds** (`ci/plan.py`): a feature branch builds only the host and the cores it names; `main`, `integration`,
-  `integ-*`, `release/*` and tags build everything that changed. A host change rebuilds every DFX core, so a bundle that changes the host is
-  pushed as `integ-<x>`; as a feature branch, the integration run after the merge would build the DFX cores a second time (2026-12-04).
+  `integ-*`, `release/*` and tags build everything that changed. A host change rebuilds only the host: the large cores build from their own copies of the host files (`mono/host/`),
+  not from `host/`.
 - **A file under `host/layers.txt` `shared:` is an input of every large core** (`vendor/icepi/hdmi`, `cores/common`, ...): changing it rebuilds
   all 14 large cores. Keep vendored files upstream; a fix goes into the fork and its `.diff` (T283 D1).
 - `.github/workflows/pipeline.yml` ignores `**.md`, `docs/**` and `.claude/**`: a push that changes only those starts no run;

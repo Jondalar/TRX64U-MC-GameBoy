@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: CERN-OHL-S-2.0
 // The layer2 bench of both cores (cores/gameboy/sim/run.sh l2, cores/gba/sim/run.sh l2): the core's board top, layer2_gameboy.v or
-// layer2_gba.v, as it is, with the host's side as blocks/host/top.v gives it on the board. The machine benches (tb_gb.cpp, tb_gba.cpp) build
+// layer2_gba.v, as it is, with the host's side as host/top.v gives it on the board. The machine benches (tb_gb.cpp, tb_gba.cpp) build
 // their own top around the machine and never saw layer2; there a halt line held both machines from power-on and the board showed black.
 //
 // What stands in for the host:
@@ -106,7 +106,7 @@ static void ddr_pre_edge()
         t->c_rd_valid = 1;
         rq.pop_front();
     }
-    t->c_rdy = 1;                   // mig_arb: c_rdy = ok && c_en, the cartridge port first (blocks/host/ddr2_port.v)
+    t->c_rdy = 1;                   // mig_arb: c_rdy = ok && c_en, the cartridge port first (host/ddr2_port.v)
     t->c_wdf_rdy = 1;
     lcg = lcg * 1103515245u + 12345u;
     t->e_rdy = ((lcg >> 16) % 8) != 0;
@@ -160,7 +160,7 @@ static void cpu_pre_edge()
     }
 }
 
-// the debug master (blocks/host/jtag_dbg.v:54-79 and top.v:1080, 1142-1145, 1237-1243), run before every rising edge of sys_clk:
+// the debug master (host/jtag_dbg.v:54-79 and top.v:1080, 1142-1145, 1237-1243), run before every rising edge of sys_clk:
 // re or we for one clock; the master takes the read data at the first edge, from the edge of `re` on, at which the host's registered
 // selection (dbg_is_trx, updated at the edge of re or we) and the core's trx_j_rvalid are both high
 enum { J_IDLE, J_ISSUE, J_WAIT, J_DONE };

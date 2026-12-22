@@ -1,16 +1,21 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // EXAMPLE - owned by this core. Copy, rename and change it to what your core needs; it is not part of the host contract.
 //
-// The layer2 bench of the example core (l2.sh): the core's board top, layer2_example.v, as it is, with the host's side as blocks/host/top.v
+// The picture checks below (colour bars, frame counter standing still while frozen) are the example's. A new core rewrites them for its own picture
+// and its own registers; the host's side (clocks, halt line, register window, DDR2, the frame-buffer rules) is the part that stays.
+//
+// The layer2 bench of the example core (l2.sh): the core's board top, layer2_example.v, as it is, with the host's side as host/top.v
 // gives it on the board. A bench of the machine under a top of its own never saw layer2: a halt line that holds the machine from power-on, a frame
 // writer whose rows are not the host's rows, both pass such a bench and show black or noise on the board. This one sees them.
 //
 // What stands in for the host:
 //   - the clocks cpu_clk 100 MHz, ui_clk 75 MHz, sys_clk 31.5 MHz, mclk 12.288 MHz; the core's own clock, if it makes one, from unisim.v;
 //   - the lines top.v computes from the core's own outputs, again before every evaluation: app_pause = gate_frz & !machine_ctl[4]
-//     (blocks/host/top.v:1289), c64_halt_req = machine_ctl[3] | (app_stop & app_pause) (top.v:1293); app_stop = app_s2[1] & !dbg_own
+//     (host/top.v:1289), c64_halt_req = machine_ctl[3] | (app_stop & app_pause) (top.v:1293); app_stop = app_s2[1] & !dbg_own
 //     (top.v:1292) is the app's C64_STOP (Freeze), driven by this bench; machine_ctl = 0 as after power-on (top.v:412, only JTAG writes it);
-//   - the register window cw_*: one access at a time, request for one cpu_clk, data with cw_ack (top.v:536-549, 1608-1620);
+//   - the register window cw_*: one access at a time, request for one cpu_clk, data with cw_ack, through the host's two register stages: one on
+//     the request (top.v:533-549, cw_*_r) and one on the ack and the data (top.v:1609-1619, cw_ack_q, cw_rdata_q);
+//   - the debug master (jtag_dbg.v) and the host's selection of the core's debug window (top.v dbg_trx_sel, dbg_is_trx): trxdbg's `trx <off>`;
 //   - the DDR2 behind mig_arb: c_* reads come back 22..52 ui_clk later in order, writes take their byte mask; e_* is busy one clock in eight;
 //   - the app: it writes the descriptor's fb_base and fb_stride to the registers as the app's video init does (MultiCore coreapp/src/video.cc), after
 //     checking that the registers' reset values are the same, then polls FRAME_SEQ and FB_LATEST as its flip does.
@@ -20,8 +25,10 @@
 // Checks: the machine runs (STATUS b1 "held" 0), N frames counted (machine.frames), a frame published (video.fb_latest b7, video.frame_seq moves,
 // e_* writes); the frames lie where the host's layer reads them: buffer b at FB_BASE + b * FB_STRIDE, rows of w * 2 bytes back to back (the
 // host's PX_STRIDE = [video] w x bytes per pixel, rows 16-byte aligned), so no e_* write lands outside w * h * 2 bytes of a buffer and the
-// newest buffer is written whole, and the example's picture (colour bars) is where the host's rows put it; then Freeze: the app's stop (app_stop)
-// holds the machine (STATUS b1 1, frames stand still) and its release lets it run on.
+// newest buffer is written whole, and the example's picture (colour bars) is where the host's rows put it; the test picture follows PICTURE (the
+// menu's reg_bind register); the raster on pix_x / pix_y is 504 x 312 and 501 x 263 with VMODE b0 (the 60 Hz the A/V port counts); the init hook's
+// hold (CTRL b0) holds the machine (STATUS b0 1, frames stand) and the release hook's clear lets it run; JTAG reads the window as the app does, alone
+// and while the app reads it; then Freeze: the app's stop (app_stop) holds the machine (STATUS b1 1, frames stand still) and its release lets it run on.
 // Exit: 0 pass, 1 fail, 2 error.
 #include "l2top.h"        // l2.sh: the Verilated top (VTOP), FB_W and FB_H of app/desc.toml [video]
 #include "verilated.h"
@@ -88,7 +95,7 @@ static void ddr_pre_edge()
         t->c_rd_valid = 1;
         rq.pop_front();
     }
-    t->c_rdy = 1;                   // mig_arb: c_rdy = ok && c_en, the cartridge port first (blocks/host/ddr2_port.v)
+    t->c_rdy = 1;                   // mig_arb: c_rdy = ok && c_en, the cartridge port first (host/ddr2_port.v)
     t->c_wdf_rdy = 1;
     lcg = lcg * 1103515245u + 12345u;
     t->e_rdy = ((lcg >> 16) % 8) != 0;
@@ -115,23 +122,58 @@ static void ddr_pre_edge()
     }
 }
 
-// the register window, run before every rising edge of cpu_clk: one access, request for one clock, data with the ack
+// the register window, run before every rising edge of cpu_clk: the app's master asks for one clock and waits from the next clock for the ack,
+// which brings the data; top.v puts one register stage on the request (top.v:533-549, cw_*_r) and one on the ack and the data (top.v:1609-1619,
+// cw_ack_q, cw_rdata_q), so the core sees the request a clock late and the master its ack a clock late. A core whose ack or data hold for one
+// clock only where the master looks passes a bench without the stages and fails on the board; this one sees it.
 enum { B_IDLE, B_ISSUE, B_WAIT, B_DONE };
 static int bus = B_IDLE, bus_we = 0, bus_wait = 0;
 static uint32_t bus_addr = 0;
 static uint8_t bus_wdata = 0, bus_rdata = 0;
+static bool rq_re = false, rq_we = false;           // the request register's input: the master's request this clock
+static uint32_t rq_addr = 0;
+static uint8_t rq_wdata = 0;
+static bool ack_q = false;                          // cw_ack_q, cw_rdata_q
+static uint8_t rdata_q = 0;
 static void cpu_pre_edge()
 {
-    t->cw_we = 0;
-    t->cw_re = 0;
-    if (bus == B_ISSUE) {
-        t->cw_we = bus_we; t->cw_re = !bus_we; t->cw_addr = bus_addr; t->cw_wdata = bus_wdata;
-        bus = B_WAIT; bus_wait = 0;
-    } else if (bus == B_WAIT) {
-        if (t->cw_ack) { bus_rdata = t->cw_rdata; bus = B_DONE; }
+    if (bus == B_WAIT) {
+        if (ack_q) { bus_rdata = rdata_q; bus = B_DONE; }
         else if (++bus_wait > 64) { fprintf(stderr, "tb_l2: no cw_ack for 0x%03X\n", bus_addr); exit(2); }
     }
+    ack_q = t->cw_ack; rdata_q = t->cw_rdata;
+    t->cw_we = rq_we; t->cw_re = rq_re; t->cw_addr = rq_addr; t->cw_wdata = rq_wdata;
+    rq_we = rq_re = false;
+    if (bus == B_ISSUE) {
+        rq_we = bus_we; rq_re = !bus_we; rq_addr = bus_addr; rq_wdata = bus_wdata;
+        bus = B_WAIT; bus_wait = 0;
+    }
 }
+
+// the debug master (host/jtag_dbg.v and the selection in top.v: dbg_trx_sel = the addresses 0x101000-0x101FFF, dbg_is_trx registered at
+// the edge of re or we), run before every rising edge of sys_clk: re or we for one clock; the master takes the read data at the first edge, from
+// the edge of `re` on, at which the host's registered selection and the core's trx_j_rvalid are both high
+enum { J_IDLE, J_ISSUE, J_WAIT, J_DONE };
+static int jt = J_IDLE;
+static bool jt_we = false, jt_pending = false, jt_is_trx = false;
+static uint32_t jt_addr = 0, jt_wdata = 0, jt_rdata = 0;
+static void sys_pre_edge()
+{
+    t->dbg_re = 0; t->dbg_we = 0;
+    if (jt == J_ISSUE) {
+        t->dbg_addr = jt_addr; t->dbg_wdata = jt_wdata; t->dbg_re = !jt_we; t->dbg_we = jt_we;
+        jt_pending = !jt_we;
+        jt = jt_we ? J_DONE : J_WAIT;
+    }
+    t->dbg_trx_sel = (t->dbg_addr >> 12) == 0x101;
+    eval();
+    if (jt_pending && jt_is_trx && t->trx_j_rvalid) { jt_rdata = t->trx_j_rdata; jt_pending = false; jt = J_DONE; }
+    if (t->dbg_re || t->dbg_we) jt_is_trx = t->dbg_trx_sel;
+}
+
+// the raster on pix_x / pix_y (layer2's host wiring), sampled at every rising edge of sys_clk while `ras_on`: the largest values seen
+static bool ras_on = false;
+static uint32_t ras_x = 0, ras_y = 0;
 
 // ---------------------------------------------------------------- time: picoseconds, the next edge of each clock
 static uint64_t now = 0;
@@ -145,12 +187,18 @@ static void step()
     if (n_mclk < tn) tn = n_mclk;
     if (n_ui == tn && !t->ui_clk) ddr_pre_edge();
     if (n_cpu == tn && !t->cpu_clk) cpu_pre_edge();
+    if (n_sys == tn && !t->sys_clk) sys_pre_edge();
     if (n_cpu == tn) { t->cpu_clk = !t->cpu_clk; n_cpu += H_CPU; }
     if (n_ui == tn) { t->ui_clk = !t->ui_clk; n_ui += H_UI; if (t->ui_clk) ui_cycle++; }
+    const bool sys_rise = n_sys == tn && !t->sys_clk;
     if (n_sys == tn) { t->sys_clk = !t->sys_clk; n_sys += H_SYS; }
     if (n_mclk == tn) { t->mclk = !t->mclk; n_mclk += H_MCLK; }
     now = tn;
     eval();
+    if (sys_rise && ras_on) {
+        if (t->pix_x > ras_x) ras_x = t->pix_x;
+        if (t->pix_y > ras_y) ras_y = t->pix_y;
+    }
 }
 static void run_us(uint64_t us) { const uint64_t end = now + us * 1000000ull; while (now < end) step(); }
 
@@ -165,6 +213,30 @@ static uint8_t rd8(uint32_t a) { return access(a, false, 0); }
 static void wr8(uint32_t a, uint8_t v) { access(a, true, v); }
 static uint32_t rd32(uint32_t a) { uint32_t v = 0; for (int i = 3; i >= 0; i--) v = v << 8 | rd8(a + i); return v; }
 static void wr32(uint32_t a, uint32_t v) { for (int i = 0; i < 4; i++) wr8(a + i, (uint8_t)(v >> (8 * i))); }
+// trxdbg's `trx <off>` (MultiCore tools/trxdbg.py _trx_page): the page to 0x101400, then the word at 0x101000 + (off & 0xFFF) / 4
+static void jt_start(uint32_t addr, bool we, uint32_t v) { jt = J_ISSUE; jt_addr = addr; jt_we = we; jt_wdata = v; }
+static uint32_t jt_wait()
+{
+    for (uint64_t end = now + 100000000ull; jt != J_DONE; step())
+        if (now > end) { fprintf(stderr, "tb_l2: the JTAG read of 0x%06X got no trx_j_rvalid\n", jt_addr); exit(2); }
+    jt = J_IDLE;
+    return jt_rdata;
+}
+static uint32_t jt_read(uint32_t off)
+{
+    jt_start(0x101400, true, off >> 12 & 0xF); jt_wait();
+    jt_start(0x101000 + ((off & 0xFFF) >> 2), false, 0);
+    return jt_wait();
+}
+// the largest pix_x and pix_y over `ms` milliseconds, after one frame to settle
+static void raster(uint32_t &x, uint32_t &y, uint64_t ms)
+{
+    run_us(21000);
+    ras_x = ras_y = 0; ras_on = true;
+    run_us(ms * 1000);
+    ras_on = false;
+    x = ras_x; y = ras_y;
+}
 
 static int fails = 0;
 static void check(bool ok, const char *what)
@@ -194,7 +266,8 @@ int main(int argc, char **argv)
     run_us(2);
     t->cpu_rst = 0; t->ui_rst = 0; t->sys_rst = 0; t->mclk_rst = 0;
     run_us(20);
-    printf("ident 0x%08X\n", rd32(R_IDENT_ID));
+    const uint32_t id = rd32(R_IDENT_ID);
+    printf("ident 0x%08X\n", id);
     check((FB_W * 2u) % 16 == 0, "the host's row stride (w x 2 bytes of app/desc.toml [video]) is a multiple of 16 (pix_layer.v PX_STRIDE)");
 
     // the app's video init (MultiCore coreapp/src/video.cc:300-305): the descriptor's fb_base and fb_stride (DESC_FB_*, from app/desc.toml [video] and the
@@ -237,6 +310,54 @@ int main(int argc, char **argv)
         bars = bars && host_pixel(latest & 3, y, 0) == 0xFFFF && host_pixel(latest & 3, y, bar - 1) == 0xFFFF &&
                host_pixel(latest & 3, y, bar) == 0xFFE0 && host_pixel(latest & 3, y, 2 * bar) == 0x07FF;
     check(bars, "the colour bars stand in every row read with the host's stride (white, yellow, cyan)");
+
+    // the test picture follows PICTURE b1:0 (the menu's "Test picture", a reg_bind register: app/desc.toml): the grid has no colour bars
+    wr8(R_MACHINE_PICTURE, 1);
+    run_us(65000);
+    const uint8_t lg = rd8(R_VIDEO_FB_LATEST) & 3;
+    check(host_pixel(lg, 1, bar) != 0xFFE0 && host_pixel(lg, 1, 2 * bar) != 0x07FF, "PICTURE = 1: the picture is the grid, the colour bars are gone");
+    wr8(R_MACHINE_PICTURE, 0);
+
+    // the raster the A/V port counts (av_rgb.v s60: fewer than 288 lines = 60 Hz): 504 x 312 dots of 4 sys_clk, and 501 x 263 with VMODE b0
+    // (the app's "Video system" NTSC or PAL-60: app/lib/example.cc); the System Mode itself is the base's (picture_set_system), no vmode_sys here
+    uint32_t rx = 0, ry = 0;
+    raster(rx, ry, 45);
+    printf("raster: %u x %u dots of 4 sys_clk (%.2f Hz)\n", rx + 1, ry + 1, 1e12 / ((rx + 1) * (ry + 1) * 4.0 * 2 * H_SYS));
+    check(rx == 503 && ry == 311, "VMODE 0: the raster is 504 x 312 (50 Hz)");
+    wr8(R_MACHINE_VMODE, 1);
+    raster(rx, ry, 40);
+    printf("raster: %u x %u dots of 4 sys_clk (%.2f Hz)\n", rx + 1, ry + 1, 1e12 / ((rx + 1) * (ry + 1) * 4.0 * 2 * H_SYS));
+    check(rx == 500 && ry == 262, "VMODE b0 = 1: the raster is 501 x 263 (60 Hz; the A/V port runs 60 Hz below 288 lines)");
+    wr8(R_MACHINE_VMODE, 0);
+    raster(rx, ry, 45);
+    check(rx == 503 && ry == 311, "VMODE back to 0: the raster is 504 x 312 again");
+
+    // the core hooks: init sets CTRL b0 (the hold), release clears it (app/lib/example.cc; the base's Reset and Restart Core are these two calls)
+    wr8(R_MACHINE_CTRL, rd8(R_MACHINE_CTRL) | 1);
+    run_us(20);
+    const uint32_t fh = rd32(R_MACHINE_FRAMES);
+    run_us(50000);
+    check((rd8(R_MACHINE_STATUS) & 1) && rd32(R_MACHINE_FRAMES) == fh, "init's hold (CTRL b0): the machine is in reset (STATUS b0 = 1), no frame");
+    wr8(R_MACHINE_CTRL, rd8(R_MACHINE_CTRL) & ~1);
+    run_us(50000);
+    check(!(rd8(R_MACHINE_STATUS) & 1) && rd32(R_MACHINE_FRAMES) != fh, "release (CTRL b0 = 0): the machine runs again");
+
+    // the window over JTAG (rtl/example_jrd.v): the words the app reads, one after the other (a word answered before its read is the last one's),
+    // and while the app reads the window itself (the port shared, the JTAG reads' acks not the app's)
+    const uint32_t j_id = jt_read(R_IDENT_ID), j_fb = jt_read(R_VIDEO_FB_BASE);
+    printf("JTAG: ident 0x%08X, fb_base 0x%08X\n", j_id, j_fb);
+    check(j_id == id && j_fb == fb_base, "JTAG reads the window as the app does (trxdbg trx: ident, video.fb_base)");
+    bool app_ok = true;
+    uint32_t j_par = 0;
+    int rounds = 0;
+    for (int k = 0; k < 8; k++) {
+        jt_start(0x101000 + ((R_IDENT_ID & 0xFFF) >> 2), false, 0);
+        for (int i = 0; jt != J_DONE && i < 64; i++, rounds++) app_ok &= rd32(R_VIDEO_FB_BASE) == fb_base;
+        j_par = jt_wait();
+        if (j_par != id) break;
+    }
+    printf("JTAG beside the app: %d app reads of video.fb_base, last JTAG word 0x%08X\n", rounds, j_par);
+    check(app_ok && j_par == id && rounds > 8, "JTAG and the app read the window at the same time, each its own word");
 
     // Freeze: the app's stop holds the machine, its release lets it run on
     app_stop = true;

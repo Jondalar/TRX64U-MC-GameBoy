@@ -100,6 +100,14 @@ Changing it needs both sides and Alex. The same text, byte for byte, is in `TREX
   still valid for them and they start plain. Further fields follow the same rule: `safe_sum` (T224 D2),
   `hostver_sum` / `host_version` (T221), and the "menu requested" marker at `HANDOVER_MENU_OFFSET` `0xFF8` (T135),
   outside the struct; all in `handover.h`.
+- **MultiCore T287 (0.3.4; agreed by TRX64-Ultimate 2026-12-18): `joymenu_sum`**, the last word of the struct, after
+  `host_version[24]`. It carries the host's F8 setting `Joystick in menus`: nonzero and equal to `handover_joymenu_sum()`
+  (`0x4A6F7953 ^ sum ^ id_sum`, 1 when that is 0) means **On**; 0, any other value, an invalid block or a block from an older
+  host (which has no such word) means **Off**, the default. Read it only through `handover_joymenu()`. Outside `handover_sum()`
+  and every earlier check word like `safe_sum`, so an older reader stays valid. Reference: MultiCore
+  `coreapp/src/handover.h` / `.cc`. What the reader does with it: Off - the menu of the core takes no joystick, mouse or paddle
+  line as a menu key (keyboard only: the native matrix, P7, USB); On - as before. A running test that switches the joystick off
+  for its own run keeps it off whatever this says.
 - **The address stays.** TRX64-Ultimate verified on 2026-10-30 that nothing in its boot path writes it before
   `main`: the boot ROM's `test_access()` is defined but never called, the DDR2 calibrator writes only
   `0x00000100` and `0x00010000`, the application's linker region is `ORIGIN 0x00030000, LENGTH 0xE60000`, and
@@ -163,6 +171,10 @@ Changing it needs both sides and Alex. The same text, byte for byte, is in `TREX
 - Text, one item per line: `TRXSTART1`, `cor=<the .cor path>`, `config=<name>` ("" = plain start, at most
   `HANDOVER_CONFIG_MAX` characters), `safe=0|1` (`startfile_format()` / `startfile_parse()` in MultiCore's
   `host-app/software/hostapp/handover.cc`).
+  **T287:** a further line `joymenu=0|1` - the same value as `joymenu_sum` above, for the large core whose hand-over
+  page does not survive the bitstream change (this file is the only carrier there: the page of a large core's start has no tail
+  fields). A reader that does not know the line skips it; a file without it means Off. `startfile_format()` /
+  `startfile_parse()` in `coreapp/src/handover.cc` write and read it.
 - The generic coreapp (`coreapp/src/start.cc` `start_file_take()`) reads it once at its start. It takes it only
   for its own start. With a valid hand-over page, `cor=` must be the page's `path[]`. Without one it looks for the
   file on `/SD`, `/USB0`, `/USB1` and takes it only when `cor=` names a `.cor` whose core folder is its own

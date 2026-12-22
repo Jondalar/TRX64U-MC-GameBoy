@@ -2,7 +2,8 @@ name: Pipeline
 
 # The pipeline of this repository (T279.1 D4: the Kawari core's form, thin). Its work is the matrix (matrix.yml). A push to a branch of
 # trx64.toml [releases] publish_refs or a tag v<x.y.z> then makes the pre-release of every core in this repository's releases (D9;
-# ci/release.py), deletes the older ones, and, for a tag, hands the releases to the registry's publish workflow (MultiCore T239.4.5).
+# ci/release.py), deletes the older ones, and, with [registry] publish on and a tag, calls the registry's publish workflow (T239.4.5).
+# Such a branch push also runs the registry's .cor check on the .cor files the build made (T321 S3), so a refusal shows before a tag.
 # A pull request from a foreign fork runs here on GitHub's runners only (Vivado host none, no secrets); one from a branch of this
 # repository is the push's run. A documentation-only push starts no run.
 on:
@@ -48,7 +49,7 @@ jobs:
     outputs:
       host: ${{ steps.h.outputs.host }}
     steps:
-      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683   # v4.2.2
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1   # v7.0.1
         with:
           ref: ${{ github.sha }}
           persist-credentials: false
@@ -68,7 +69,7 @@ jobs:
       contents: read
       actions: read
     steps:
-      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683   # v4.2.2
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1   # v7.0.1
         with:
           ref: ${{ github.sha }}
           persist-credentials: false
@@ -85,7 +86,7 @@ jobs:
             --start-job "Vivado on a rented server: start" --final-job Result
 
   prerelease:
-    name: Pre-release (<core>.cor, manifest.json, registry-entry.json, SHA256SUMS)
+    name: Pre-release (<core>.cor, manifest.json, SHA256SUMS)
     needs: [matrix]
     if: ${{ !cancelled() && needs.matrix.result == 'success' && needs.matrix.outputs.publish == 'true' }}
     runs-on: ubuntu-latest
@@ -97,17 +98,17 @@ jobs:
     outputs:
       tags: ${{ steps.rel.outputs.tags }}
     steps:
-      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683   # v4.2.2
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1   # v7.0.1
         with:
           ref: ${{ github.sha }}
           persist-credentials: false
       - name: git trusts the checkout
         run: git config --system --add safe.directory '*'
-      - uses: actions/cache@5a3ec84eff668545956fd18022155c47e93e2684   # v4.2.3
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9   # v6.1.0
         with:
           path: .sdk
           key: sdk-${{ hashFiles('sdk.pin', 'trx64.toml') }}
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093   # v4.3.0
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333   # v8.0.2
         with:
           pattern: deliver-*
           path: ${{ runner.temp }}/deliver
@@ -119,34 +120,85 @@ jobs:
         run: |
           set -eu
           python3 -I tools/sdk_pin.py --fetch
-          python3 -I ci/release.py prerelease "$RUNNER_TEMP"/deliver/deliver-* | tee "$RUNNER_TEMP/rel.out"
+          # the job's sh has no pipefail: no pipe, so a failure of release.py turns the step red
+          python3 -I ci/release.py prerelease "$RUNNER_TEMP/deliver" > "$RUNNER_TEMP/rel.out" || { cat "$RUNNER_TEMP/rel.out"; exit 1; }
+          cat "$RUNNER_TEMP/rel.out"
           echo "tags=$(sed -n 's/^tag=//p' "$RUNNER_TEMP/rel.out" | tr '\n' ' ')" >> "$GITHUB_OUTPUT"
           python3 -I ci/release.py cleanup
 
-  # MultiCore T239.4.5 D13: a v* tag hands its releases (one per core: gameboy-v<x.y.z>, gba-v<x.y.z>, the tags the job prerelease
-  # published) to the registry's one publish workflow, pinned to a commit (the workflow checks out its own code at that commit). It reads
-  # each .cor, signs the entries with REGISTRY_SSH_KEY and opens the pull requests through the organization's app trx64-mc-publisher
-  # (variable REGISTRY_APP_ID, secret REGISTRY_APP_KEY). Secrets by name: `secrets: inherit` does not reach a workflow of another owner.
-  # The registry takes full releases only (MultiCore T239.4.5 D15): ci/release.py publishes a tag v<x.y.z> as one.
-  # Both cores are "experimental" (no `maintained:`).
+  # T239.4.5 D13: the registry's reusable workflow turns the pre-release's .cor into registry entries and pull requests; the code lives in the
+  # registry, this repository only calls it (docs/upstream/registry.md). It runs for a tag v<x.y.z> when trx64.toml [registry] publish = true
+  # (set by tools/register.py). The first job reads trx64.toml, the second calls the workflow.
+  registry_config:
+    name: Registry settings (trx64.toml)
+    if: ${{ github.ref_type == 'tag' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      publish: ${{ steps.cfg.outputs.publish }}
+      maintainer: ${{ steps.cfg.outputs.maintainer }}
+      maintained: ${{ steps.cfg.outputs.maintained }}
+      listed: ${{ steps.cfg.outputs.listed }}
+      release_repository: ${{ steps.cfg.outputs.release_repository }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1   # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: The [registry] settings
+        id: cfg
+        run: |
+          python3 -I - >> "$GITHUB_OUTPUT" <<'PY'
+          import sys
+          sys.path.insert(0, "tools")
+          import trx64cfg
+          c = trx64cfg.load(strict=True)[0]
+          r = c["registry"]
+          print("publish=" + ("true" if r["publish"] else "false"))
+          print("maintainer=" + r["maintainer"])
+          print("maintained=" + (" ".join(c["fork"]["cores"]) if r["state"] == "maintained" else ""))
+          print("listed=" + (" ".join("%s=%s" % (x, r["listed"]) for x in c["fork"]["cores"]) if r["listed"] != "stable" else ""))
+          print("release_repository=" + c["releases"]["repository"])   # empty: the registry reads this repository's release
+          PY
+
+  # `secrets: inherit` does not reach a workflow of another owner (trx64-mc/registry): the secrets are passed by name. The call is pinned to a
+  # commit of the registry; the workflow runs its own code from that commit, and its .cor check takes cor_pack, descrec and libtab from the
+  # newest SDK release (registry #22, T321 S1). A fork changes only its secrets and trx64.toml.
   registry:
-    name: Registry entries (trx64-mc/registry publish-entry.yml)
-    needs: [prerelease]
-    if: ${{ !cancelled() && needs.prerelease.result == 'success' && startsWith(github.ref, 'refs/tags/v') }}
+    name: Registry entries (publish-entry.yml of the registry)
+    needs: [matrix, prerelease, registry_config]
+    if: ${{ !cancelled() && needs.prerelease.result == 'success' && needs.matrix.outputs.registry == 'true' && needs.registry_config.outputs.publish == 'true' }}
     permissions:
       contents: read
     uses: trx64-mc/registry/.github/workflows/publish-entry.yml@2a65fdb24316138cc145cf82806926863e7ccc28
     with:
       release: ${{ needs.prerelease.outputs.tags }}
-      maintainer: Jondalar
+      release-repository: ${{ needs.registry_config.outputs.release_repository }}
+      maintainer: ${{ needs.registry_config.outputs.maintainer }}
+      maintained: ${{ needs.registry_config.outputs.maintained }}
+      listed: ${{ needs.registry_config.outputs.listed }}
       app-id: ${{ vars.REGISTRY_APP_ID }}
     secrets:
       REGISTRY_APP_KEY: ${{ secrets.REGISTRY_APP_KEY }}
+      REGISTRY_TOKEN: ${{ secrets.REGISTRY_TOKEN }}
       REGISTRY_SSH_KEY: ${{ secrets.REGISTRY_SSH_KEY }}
+
+  # T321 S3: the registry's own .cor check (publish-entry.yml with cor-artifact, a dry run: it opens nothing and needs no secret) on the
+  # artifacts deliver-<id> of this run, on a push to a branch of [releases] publish_refs. A .cor the registry would refuse turns the run red
+  # here, before a tag v<x.y.z> exists. The `uses:` line pins the same registry commit as the job registry above.
+  registry_check:
+    name: Registry check of this build's .cor (publish-entry.yml of the registry, dry run)
+    needs: [matrix]
+    if: ${{ !cancelled() && needs.matrix.result == 'success' && needs.matrix.outputs.publish == 'true' && github.ref_type == 'branch' }}
+    permissions:
+      contents: read
+    uses: trx64-mc/registry/.github/workflows/publish-entry.yml@2a65fdb24316138cc145cf82806926863e7ccc28
+    with:
+      cor-artifact: deliver-*
 
   summary:
     name: Result
-    needs: [matrix, prerelease, registry]
+    needs: [matrix, prerelease, registry_check, registry_config, registry]
     if: ${{ always() }}
     runs-on: ubuntu-latest
     steps:

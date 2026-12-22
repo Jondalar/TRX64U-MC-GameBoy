@@ -13,9 +13,9 @@ HERE="$(cd "$(dirname "$0")" && pwd)"
 ROOT="$(cd "$HERE/.." && pwd)"
 GB_HZ=8388600               # the Game Boy's clock: layer2_gameboy.v's MMCM, 100 MHz x 58.5 / 7 / 99.625
 # The Game Boy Advance core's clocks as TrxGba's pacing needs them, read from the MMCMs: the raw clock (cores/gba/rtl/gba_clk.v, from cpu_clk)
-# and the host's audio frames (blocks/host/top.v mmcm_ddr: mclk and cpu_clk from one VCO; 256 mclk per I2S frame, i2s_out.v's 8-bit counter):
+# and the host's audio frames (host/top.v mmcm_ddr: mclk and cpu_clk from one VCO; 256 mclk per I2S frame, i2s_out.v's 8-bit counter):
 # "<frames per raw clock>@<raw Hz>"
-GBA_CLOCKS="$(python3 -I - "$ROOT/cores/gba/rtl/gba_clk.v" "$ROOT/blocks/host/top.v" <<'PY'
+GBA_CLOCKS="$(python3 -I - "$ROOT/cores/gba/rtl/gba_clk.v" "$ROOT/host/top.v" <<'PY'
 import re, sys
 from fractions import Fraction as F
 def par(text, name):
@@ -25,7 +25,7 @@ def par(text, name):
 gba = open(sys.argv[1]).read()
 top = open(sys.argv[2]).read()
 end = re.search(r"\)\s*mmcm_ddr\s*\(", top)
-if not end: sys.exit("generate: no mmcm_ddr in blocks/host/top.v")
+if not end: sys.exit("generate: no mmcm_ddr in host/top.v")
 ddr = top[top.rindex("MMCME2_BASE", 0, end.start()):end.start()]
 cpu_hz = 1000 / par(ddr, "CLKIN1_PERIOD") * 1000000 * par(ddr, "CLKFBOUT_MULT_F") / par(ddr, "DIVCLK_DIVIDE") / par(ddr, "CLKOUT2_DIVIDE")
 frame_per_cpu = par(ddr, "CLKOUT2_DIVIDE") / (par(ddr, "CLKOUT0_DIVIDE_F") * 256)

@@ -63,7 +63,7 @@ Bench results (`sim/run.sh`, SameBoy boot ROMs):
 - S9 (`run.sh pad`, `sim/pad/`): the app's eight bits, both joysticks (fire = A) and the keys Space, F3, F1 give the right select-line
   nibbles, nothing pressed reads all released; with two expectations swapped the run fails.
 - l2 (`run.sh l2`, `sim/l2/`): `layer2_gameboy.v` itself, as `tools/build_core.sh` stages it for Vivado, with the host's side as
-  `blocks/host/top.v` gives it on the board (`app_pause = gate_frz & !machine_ctl[4]`, `c64_halt_req`, the `cw_*` window, the DDR2 ports,
+  `host/top.v` gives it on the board (`app_pause = gate_frz & !machine_ctl[4]`, `c64_halt_req`, the `cw_*` window, the DDR2 ports,
   models of MMCM and BUFG in `l2/unisim.v`) and loaded in the app's order (dmg-acid2, SameBoy's boot ROMs): the machine runs, counts
   frames, publishes a frame through `e_*`, the PC moves; the app's stop holds it (STATUS held, no frame) and its release lets it run on.
   The frames lie where the host's layer reads them: buffer b at FB_BASE + b * FB_STRIDE, rows of w * 2 bytes back to back (w, h of

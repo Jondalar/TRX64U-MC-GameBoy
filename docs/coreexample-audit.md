@@ -124,6 +124,16 @@ Read in the registry's tree at `2a65fdb24316138cc145cf82806926863e7ccc28` (main,
 |---|---|---|
 | A48 | fixed (v0.2.2: tag run 50757225842's check passed, registry PR #56 merged, 2026-12-21) | `tools/sdktools.py` loads `cor_pack`, `descrec` and `libtab` from the newest complete `sdk-X.Y.Z` release at each run (`newest()`, `MODULES`); `tools/vendor/` holds only `txu_pack.py` and `trx_pkg.py`. The commit is 24 ahead of `02f5690c`, core-example v0.1.5's pin. Its `publish-entry.yml` keeps the inputs `release`, `maintainer`, `app-id` and both secrets of our call and adds `listed`, which our call leaves out: both cores stable (Alex, 2026-12-21) |
 
+## core-example `5579a65`, taken 2026-12-22 (own files, no merge any more)
+
+| Finding | State | Evidence |
+|---|---|---|
+| (new) | fixed here, board open | the first import's `blocks/host/bootrom_pkg.vhd` was the host's ROM (MultiCore #392, core-example `c1e2ec0`); both cores carried it up to v0.2.2 |
+| A18 | fixed | the workflows pin checkout v7.0.1, cache v6.1.0, upload-artifact v7.0.2, download-artifact v8.0.2 |
+| A31 | fixed | `cores/example/rtl/example_jrd.v`; its handshake (`f19f407`) is in both `trx_jrd.v` here |
+| A41 | fixed | `matrix.yml` uploads Vivado's logs with `if: always()`, the stage's log too; `ci/lane.sh` names the timeout |
+| A45 | gone | `tools/check_ownership.py` is deleted, no upstream tag is compared |
+
 ## Where the walk stands (2026-12-10)
 
 | Step of the task | State |

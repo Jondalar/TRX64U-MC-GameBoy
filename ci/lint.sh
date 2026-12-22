@@ -2,14 +2,13 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Step 1 of the matrix, one leg per group of ci/dispatch.py (T279.1 D4). Runs on a laptop as well: `ci/lint.sh tree`, `ci/lint.sh core:example`.
 #
-#   tree        trx64.toml (tools/trx64cfg.py check), path ownership (tools/check_ownership.py: upstream red for a changed fork path; a fork
-#               lists the upstream paths it changed and the overrides whose upstream file moved), no @NAME@ left in the seeds, the workflow
-#               rules (ci/check_workflows.py), every FROM names files that exist, tools/new_core.py makes a core that owns its copies of the
-#               example's RTL and bench (tests/tools/test_new_core.py), the syntax of every Python and shell file (shellcheck and actionlint
-#               too where they are installed)
-#   core:<id>   core.toml, the ports of layer2_<id> against the contract, the stage of tools/build_core.sh, and the app against the pinned SDK:
-#               the menu record (descrec.py compile) and the TOML A and B (app_build.py build --dry-run), and the layer2 bench of the core
-#               (cores/<id>/sim/l2/l2.sh: layer2_<id>.v against the host's side, with its controls) where verilator is installed
+#   tree        trx64.toml (tools/trx64cfg.py check) and the tests of the repository's own tools (tests/tools/), no @NAME@ left in the documents, the
+#               workflow rules (ci/check_workflows.py), every FROM names files that exist, the source history (trx64.sources.toml, stage.toml:
+#               tests/tools/test_sources.py), the syntax of every Python and shell file (shellcheck and actionlint too where they are installed)
+#   core:<id>   core.toml, the ports of layer2_<id> against contract/layer2_ports.txt, the stage of tools/build_core.sh, and the app against the
+#               pinned SDK: the menu record (descrec.py compile) and the TOML A and B (app_build.py build --dry-run), the library with the board's
+#               C++ flags, the app's host tests (cores/<id>/app/tests/test_*.cc; a core with app/tests/units.sh: its units and render build
+#               through the foundation's harness, tools/harness.py), the layer2 bench (cores/<id>/sim/l2/l2.sh) where verilator is installed
 set -euo pipefail
 # shellcheck source=lib.sh
 source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
@@ -17,6 +16,8 @@ group="${1:?usage: ci/lint.sh tree | core:<id>}"
 red=0
 step() { echo "--- $*"; }
 bad() { echo "LINT RED: $*"; red=1; }
+# a warning: the run stays green; on GitHub it is an annotation of the run too
+warn() { echo "LINT WARNING: $*"; [ -z "${GITHUB_ACTIONS:-}" ] || echo "::warning::$*"; }
 cd "$ROOT"
 
 case "$group" in
@@ -24,12 +25,17 @@ case "$group" in
     step "trx64.toml"
     python3 -I tools/trx64cfg.py check || bad "trx64.toml"
     for c in $(cfg fork.cores); do [ -f "cores/$c/core.toml" ] || bad "trx64.toml names the core $c, there is no cores/$c/core.toml"; done
-    step "path ownership (ci/upstream.toml)"
-    python3 -I tools/check_ownership.py || bad "path ownership"
-    step "the seeds carry no placeholder"
+    python3 -I tests/tools/test_trx64cfg.py || bad "tests/tools/test_trx64cfg.py"
+    python3 -I tests/tools/test_build_keys.py || bad "tests/tools/test_build_keys.py"
+    python3 -I tests/tools/test_install_keys.py || bad "tests/tools/test_install_keys.py"
+    step "the foundation's test harness in a core's repository (made-up foundation and repository, T341)"
+    python3 -I tests/tools/test_harness.py || bad "tests/tools/test_harness.py"
+    step "the source history and the stage maps (tests/tools/test_sources.py)"
+    python3 -I tests/tools/test_sources.py || bad "tests/tools/test_sources.py"
+    step "the documents carry no placeholder"
     for s in README.md BUILD.md CONTRIBUTING.md PROVENANCE.md LICENSING.md; do
-      [ -f "$s" ] || { bad "no $s (tools/new_core.py writes it)"; continue; }
-      ! grep -n -E '@[A-Z][A-Z0-9_]*@' "$s" || bad "$s holds a placeholder: render it with tools/new_core.py"
+      [ -f "$s" ] || { bad "no $s"; continue; }
+      ! grep -n -E '@[A-Z][A-Z0-9_]*@' "$s" || bad "$s holds a placeholder"
     done
     step "workflows"
     python3 -I ci/check_workflows.py || bad "workflow rules"
@@ -46,8 +52,16 @@ if miss:
     sys.exit("%s names files that are not there: %s" % (sys.argv[1], ", ".join(miss[:5])))
 PY
     done < <(git ls-files '*FROM' | grep -E '(^|/)FROM$')
-    step "tools/new_core.py (the new core owns its copies of the example's RTL and bench)"
-    python3 -I tests/tools/test_new_core.py || bad "tools/new_core.py"
+    step "deliver.json names the SDK that was built (T279.1 D19)"
+    python3 -I tests/tools/test_sdk_built.py || bad "tests/tools/test_sdk_built.py"
+    step "ci/release.py finds the deliver folders of one core and of several"
+    python3 -I tests/tools/test_release_dirs.py || bad "tests/tools/test_release_dirs.py"
+    step "the registration at the registry (fake GitHub)"
+    python3 -I tests/tools/test_registry_register.py || bad "tests/tools/test_registry_register.py"
+    if command -v verilator > /dev/null && command -v iverilog > /dev/null; then
+      step "the PLLE2_BASE model of unisim.v"
+      bash tests/sim/pll_model.sh || bad "tests/sim/pll_model.sh"
+    else echo "(no verilator and iverilog here: the PLLE2_BASE model is not checked)"; fi
     step "syntax"
     while IFS= read -r f; do python3 -m py_compile "$f" 2>&1 || bad "$f"; done < <(git ls-files '*.py')
     while IFS= read -r f; do bash -n "$f" || bad "$f"; done < <(git ls-files '*.sh')
@@ -67,7 +81,7 @@ for k in ("rtl", "icon"):
     for f in (c.get(k) or []) if isinstance(c.get(k), list) else [c.get(k)] if c.get(k) else []:
         if not os.path.exists(os.path.join(sys.argv[1], "cores", sys.argv[2], f)):
             sys.exit("core.toml %s names %s, which is not there" % (k, f))
-print("core %s: %s %s, blocks %s" % (c["id"], c["name"], c["version"], " ".join(c["blocks"])))
+print("core %s: %s %s" % (c["id"], c["name"], c["version"]))
 PY
     step "the ports of layer2_$id"
     python3 -I tools/layer2_ports.py check "$id" || bad "layer2_$id ports"
@@ -80,6 +94,40 @@ PY
       python3 -I "$SDK_TOOLS/descrec.py" compile "$A/desc.toml" "$T/desc.bin" "${maps[@]}" --sizes "$A/sdk.toml" > /dev/null || bad "desc.toml"
       [ ! -s "$T/desc.bin" ] || python3 -I "$SDK_TOOLS/app_build.py" build --sdk "$SDK" --toml-b "$A/sdk.toml" --out "$T/app" --src "$A/lib" \
         --record "$T/desc.bin" --dry-run || bad "the TOML A and B against the SDK"
+      # the app's host tests (app/tests/test_*.cc): the core's library compiled natively against the SDK's include/ and the driver table of its TOML A.
+      # A core with app/tests/units.sh runs them through the foundation's harness instead (T341: tools/harness.py, the SDK pin's source commit)
+      harness=0; ! python3 -I tools/harness.py has "$id" || harness=1
+      tests=(); if [ "$harness" = 0 ]; then for f in "$A"/tests/test_*.cc; do [ ! -f "$f" ] || tests+=("$f"); done; fi
+      cxx="${CXX_HOST:-$(command -v c++ || command -v g++ || true)}"
+      if [ "${#tests[@]}" -gt 0 ] || [ "$harness" = 1 ]; then
+       if [ -z "$cxx" ]; then echo "(no host C++ compiler here: the app's host tests of $id did not run)"
+       else
+        step "the app's library of $id with the board's flags$([ "$harness" = 1 ] || echo ", its host tests ($A/tests)")"
+        mkdir -p "$T/drv"
+        if python3 -I "$SDK_TOOLS/descrec.py" drivers "$A/gateware.toml" "$T/drv" "${maps[@]}" > /dev/null; then
+          # the board build's C++ flags, read from the pinned SDK (mk/appflags.mk CPPOPT: gnu++11, no exceptions, no RTTI): the library is checked with
+          # them, so code the board's compiler refuses (C++14 and later) is red here and not first in app_build (MSX fork, run 50793455013)
+          tgt="$(sed -n 's/^CPPOPT *= *\$(OPTIONS) *//p' "$SDK/mk/appflags.mk" 2>/dev/null | tr ' ' '\n' | grep -E '^-(std=|fno-|fpermissive)' | tr '\n' ' ')"
+          std="$(printf '%s\n' $tgt | grep '^-std=' || true)"
+          if [ -z "$std" ]; then bad "no CPPOPT -std= in $SDK/mk/appflags.mk"; std=-std=gnu++11; fi
+          # shellcheck disable=SC2086
+          "$cxx" $tgt -fsyntax-only -I"$SDK/include" -I"$T/drv" -I"$A/lib" "$A"/lib/*.cc > "$T/lib-target.log" 2>&1 \
+            || { tail -20 "$T/lib-target.log"; bad "$A/lib does not build with the board's flags ($tgt)"; }
+          for f in ${tests[@]+"${tests[@]}"}; do
+            n="$(basename "$f" .cc)"
+            # a test builds with the board's standard; one that includes <filesystem> (test code only) with gnu++17
+            tstd="$std"; ! grep -q '#include <filesystem>' "$f" || tstd=-std=gnu++17
+            if "$cxx" "$tstd" -Wall -I"$SDK/include" -I"$T/drv" -I"$A/lib" "$f" "$A"/lib/*.cc -o "$T/$n" > "$T/$n.log" 2>&1; then
+              "$T/$n" || bad "$f"
+            else tail -20 "$T/$n.log"; bad "$f does not build"; fi
+          done
+        else bad "the driver table of $A/gateware.toml (descrec.py drivers)"; fi
+       fi
+      fi
+      if [ "$harness" = 1 ]; then
+        step "the app's tests of $id through the foundation's harness (cores/$id/app/tests/units.sh, tools/harness.py)"
+        python3 -I tools/harness.py run "$id" || bad "the app's tests of $id (tools/harness.py run $id)"
+      fi
     else bad "no SDK (tools/sdk_pin.py --fetch)"; fi
     if [ -x "cores/$id/sim/l2/l2.sh" ]; then
       step "the layer2 bench of $id (cores/$id/sim/l2/l2.sh)"

@@ -12,7 +12,7 @@ CRITICAL WARNING and === lines and comes out in blocks (a pipe's buffer); the lo
 log files: each LOG may not exist yet, may grow, may be written anew (its size falls: read from its start again). Every complete line that
 FILTER matches goes to stdout at once (flushed per line), behind the design's name ("c64_kawari | "): the start, end and time of each step,
 the phases, the intermediate timing summaries (WNS, TNS), the routing overlap counts, every ERROR and CRITICAL WARNING, build.tcl's ===
-lines. A few hundred lines per design; the whole log stays in the entry's reports and in a failed build's artifact.
+lines. A few hundred lines per design; the whole log stays in the entry's reports and in the job's artifact logs-vivado-ephemeral (failed, cancelled or timed out too).
 
 The script ends when PID is gone (Vivado finished, failed or was killed), after one last read; a last line without its newline (a Vivado
 that died while writing) is printed when it matches. It never waits for more than that, so it cannot hold the job.

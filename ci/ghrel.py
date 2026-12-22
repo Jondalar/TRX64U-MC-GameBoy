@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""GitHub releases for ci/bits.py, ci/release.py and tools/registry_publish.py (T279.1 D9; the form of MultiCore's ci/publish_release.py):
+"""GitHub releases for ci/bits.py, ci/release.py (T279.1 D9; the form of MultiCore's ci/publish_release.py):
 a release is made as a draft, filled one file at a time, every asset's digest compared with SHA256SUMS, and only then published, so a
 half-made release is never public. A published release is immutable: publishing the same files again is a no-op, other files are an error.
 

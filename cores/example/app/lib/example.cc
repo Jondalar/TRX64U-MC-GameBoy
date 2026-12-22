@@ -3,9 +3,12 @@
 // What this file fixes: a picture of W x H = 352 x 200 RGB565 pixels, rows of W x 2 bytes packed (the host's stride, the same numbers as app/desc.toml [video] w and h
 // and the frame writer's COLS and LINES).
 //
-// The code of the example core (the library `example` of app/sdk.toml, the hooks desc.toml names): the core hooks, one operation and one state.
+// The code of the example core (the library `example` of app/sdk.toml, the hooks desc.toml names): the core hooks, two operations and one state.
+//   init, release    hold the machine and let it go (CTRL b0): the base's Reset and Restart Core hold and release with these two calls
+//   start            the "Video system" in force once more at the start (the hooks below say why)
 //   example.save     the picture on the screen as a BMP file shot_NNN.bmp in the core's folder (cores/example/ beside the .cor, on the USB stick
 //                    or the SD card it was started from): file access through the base (svc fs), the frame buffer through the DDR2 window (svc io)
+//   example.set_system  the setting "Video system": the System Mode of the host's outputs and the 60 Hz raster (VMODE b0)
 //   example.frames   the frame counter of the gateware (INFO, 0x0A8): it rises while the picture runs and stands while the menu has it frozen
 // Both are reachable over the network as every operation of the app is (the base's REST service: GET /v1/state, POST /v1/ops).
 // The registers are named by the driver table the SDK generates from gateware.toml (DRV_<block>_<property>_ADDR), relative to the core window.
@@ -87,6 +90,29 @@ int save(CoreCtx *, const OpArgs &, OpOut &o)
     return fail(o, "shot_000.bmp to shot_999.bmp exist already");
 }
 
+// The System Mode of the host's outputs and the raster that goes with it (core-example #8, verified on the board with a Vectrex and an Intellivision
+// core): board->video_set_system (the base's picture_set_system: the 50 or 60 Hz HDMI row, the System Mode the menu shows) and nothing else of the
+// host. No io->video_format (C64_VIDEOFORMAT): that moves sys_clk, the reference of the HDMI synthesizer, and HDMI runs at 62 Hz (NTSC) or 52 Hz
+// (PAL-60). Then VMODE b0, which the raster on pix_y follows (layer2_example.v): the A/V port runs 60 Hz below 288 lines. VMODE is a register of its
+// own: a reg_bind register is written whole from its settings at every commit, and a bit of another meaning in it would be cleared.
+enum { SYS_PAL = 0, SYS_NTSC = 1, SYS_PAL60 = 2 };
+
+void set_system(int sys)
+{
+    g_api->board->video_set_system(sys);
+    g_api->io->wr(reg(DRV_machine_vmode_ADDR), sys == SYS_NTSC || sys == SYS_PAL60 ? 1 : 0);
+}
+
+int set_system_op(CoreCtx *, const OpArgs &a, OpOut &o)
+{
+    if (!g_api->io || !g_api->board) {
+        return fail(o, "No register window or board service");
+    }
+    const int v = a.i(0);
+    set_system(v < SYS_PAL || v > SYS_PAL60 ? SYS_PAL : v);
+    return OPE_OK;
+}
+
 const char *frames(CoreCtx *)
 {
     int p = 0;
@@ -94,14 +120,48 @@ const char *frames(CoreCtx *)
     return g_frames;
 }
 
-const LibOpDecl ops[] = { { "example.save", nullptr, 0, save } };
+const ArgSpec system_arg[] = { ARG_INT("value", SYS_PAL, SYS_PAL60) };
+const LibOpDecl ops[] = { { "example.save", nullptr, 0, save }, { "example.set_system", system_arg, 1, set_system_op } };
 const LibStateDecl states[] = { { "example.frames", frames } };
 
-// The machine runs from power-up and needs no setup: init and release leave it as it is. The members after media_pending are not in the table
-// (`size` and the size of the export both end before start), so the base makes no such call (the SDK's example/example.cc does the same).
-int hook_done(char *, int) { return 0; }
-const CoreHooks hooks = { offsetof(CoreHooks, start), hook_done, hook_done, 0, 0, 0, 0 };
-const LibExportDecl exports[] = { { "corehooks", 1, &hooks, (uint32_t)offsetof(CoreHooks, start) } };
+// ---- the core hooks (core_hooks.h; their meaning is MultiCore's coreapp/src/desc.h, CoreDesc::init and release)
+// init holds the machine, release lets it go. The base's Reset (the task "Reset", machine.cold_reset) is init, the reset-time settings, reset_ms of
+// desc.toml, release. Restart Core (machine.restart) is the cold_start hook when a core has one (this one has none), then init, the ROMs, every
+// setting, reset_ms, release (MultiCore coreapp/src/boot.cc, boot_restart and reload). A start is init, every setting, release, then start. With
+// hooks that do nothing neither entry resets the machine (audit A34). The hold is CTRL b0, which holds the picture's raster and frame counter in
+// reset (example_video.v); the other bits of CTRL stay as they are.
+int ctrl_hold(bool on, char *msg, int msglen)
+{
+    if (!g_api->io) {
+        int p = 0;
+        str_add(msg, msglen, &p, "No register window");
+        return 1;
+    }
+    const uint32_t r = reg(DRV_machine_ctrl_ADDR);
+    const uint8_t v = g_api->io->rd(r);
+    g_api->io->wr(r, on ? (uint8_t)(v | 1u) : (uint8_t)(v & ~1u));
+    return 0;
+}
+int hook_init(char *msg, int msglen) { return ctrl_hold(true, msg, msglen); }
+int hook_release(char *msg, int msglen) { return ctrl_hold(false, msg, msglen); }
+
+// start runs once, after the groups of the api exist and after the base applied every setting at the start (MultiCore coreapp/src/boot.cc
+// boot_apply_settings, run.cc hooks_start), so example.set_system has run by then and this call finds both already in force. It is the place
+// for what a core sets once at its start: a core whose machine has one system and no such setting makes its video_set_system call and sets its
+// raster bit here.
+int hook_start(char *, int)
+{
+    const int ix = g_api->settings ? g_api->settings->find("Video system") : -1;
+    if (ix >= 0) {
+        g_api->settings->apply(ix);           // the operation example.set_system with the value in force
+    }
+    return 0;
+}
+
+// The table reaches the member start (`size` and the size of the export end before menu_closed): the base calls init, release and start and no
+// member after them.
+const CoreHooks hooks = { offsetof(CoreHooks, menu_closed), hook_init, hook_release, 0, 0, 0, 0, hook_start };
+const LibExportDecl exports[] = { { "corehooks", 1, &hooks, (uint32_t)offsetof(CoreHooks, menu_closed) } };
 
 }  // namespace
 
@@ -112,7 +172,7 @@ extern "C" int example_register(const LibApi *api, LibRecord *out)
     }
     g_api = api;
     out->ops = ops;
-    out->nops = 1;
+    out->nops = 2;
     out->states = states;
     out->nstates = 1;
     out->export_list = exports;
