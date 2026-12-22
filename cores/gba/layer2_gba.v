@@ -556,7 +556,7 @@ module layer2_gba (
     assign c2n_sense_o = 1'b0;
     assign c2n_write_en = 1'b0;
     assign c2n_write_o = 1'b0;
-    // the window over JTAG (tools/trxdbg.sh trx <off>), read only; out with the host's debug master (features without "jtag")
+    // the window over JTAG (tools/trxdbg.sh trx <off>), read only; out with the host's debug master (NO_JTAG_DBG, set in core.toml defs)
     trx_jrd jrd (
         .sys_clk(sys_clk), .dbg_addr(dbg_addr), .dbg_re(dbg_re), .dbg_we(dbg_we), .dbg_wdata(dbg_wdata), .dbg_trx_sel(dbg_trx_sel),
         .j_rdata(trx_j_rdata), .j_rvalid(trx_j_rvalid),

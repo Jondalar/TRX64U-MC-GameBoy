@@ -310,11 +310,13 @@ static uint32_t progress() { return rd32(R_GBA_STALLS) ^ rd32(R_GBA_ROM_MISSES) 
 int main(int argc, char **argv)
 {
     Verilated::commandArgs(argc, argv);
+    bool jtag = true;
     const char *rom_path = nullptr, *boot_path = nullptr;
     int frames_wanted = 3;
     for (int i = 1; i < argc; i++) {
         if (!strcmp(argv[i], "--rom") && i + 1 < argc) rom_path = argv[++i];
         else if (!strcmp(argv[i], "--boot") && i + 1 < argc) boot_path = argv[++i];
+        else if (!strcmp(argv[i], "--no-jtag")) jtag = false;
         else if (!strcmp(argv[i], "--frames") && i + 1 < argc) frames_wanted = atoi(argv[++i]);
     }
     if (!rom_path) { fprintf(stderr, "usage: tb_l2 --rom FILE [--boot FILE] [--frames N]\n"); return 2; }
@@ -367,20 +369,23 @@ int main(int argc, char **argv)
 
     // the window over JTAG (rtl/trx_jrd.v): the words the app reads, one after the other (a word answered before its read is the last
     // one's), and while the app reads the window itself (the port shared, the JTAG reads' acks not the app's)
-    const uint32_t j_id = jt_read(R_IDENT_ID), j_fb = jt_read(R_VIDEO_FB_BASE);
-    printf("JTAG: ident 0x%08X, fb_base 0x%08X\n", j_id, j_fb);
-    check(j_id == id && j_fb == fb_base, "JTAG reads the window as the app does (trxdbg trx: ident, video.fb_base)");
-    bool app_ok = true;
-    uint32_t j_par = 0;
-    int rounds = 0;
-    for (int k = 0; k < 8; k++) {
-        jt_start(0x101000 + ((R_IDENT_ID & 0xFFF) >> 2), false, 0);
-        for (int i = 0; jt != J_DONE && i < 64; i++, rounds++) app_ok &= rd32(R_VIDEO_FB_BASE) == fb_base;
-        j_par = jt_wait();
-        if (j_par != id) break;
+    // --no-jtag: a build with NO_JTAG_DBG, which has no such reads
+    if (jtag) {
+        const uint32_t j_id = jt_read(R_IDENT_ID), j_fb = jt_read(R_VIDEO_FB_BASE);
+        printf("JTAG: ident 0x%08X, fb_base 0x%08X\n", j_id, j_fb);
+        check(j_id == id && j_fb == fb_base, "JTAG reads the window as the app does (trxdbg trx: ident, video.fb_base)");
+        bool app_ok = true;
+        uint32_t j_par = 0;
+        int rounds = 0;
+        for (int k = 0; k < 8; k++) {
+            jt_start(0x101000 + ((R_IDENT_ID & 0xFFF) >> 2), false, 0);
+            for (int i = 0; jt != J_DONE && i < 64; i++, rounds++) app_ok &= rd32(R_VIDEO_FB_BASE) == fb_base;
+            j_par = jt_wait();
+            if (j_par != id) break;
+        }
+        printf("JTAG beside the app: %d app reads of video.fb_base, last JTAG word 0x%08X\n", rounds, j_par);
+        check(app_ok && j_par == id && rounds > 8, "JTAG and the app read the window at the same time, each its own word");
     }
-    printf("JTAG beside the app: %d app reads of video.fb_base, last JTAG word 0x%08X\n", rounds, j_par);
-    check(app_ok && j_par == id && rounds > 8, "JTAG and the app read the window at the same time, each its own word");
 
     // Freeze: the app's stop holds the machine, its release lets it run on
     app_stop = true;

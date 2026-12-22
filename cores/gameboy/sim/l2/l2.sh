@@ -23,6 +23,15 @@ while IFS= read -r f; do rtl+=("$stage/cores/$id/$f"); done < <(python3 -I -c '
 import sys, tomllib
 for f in tomllib.load(open(sys.argv[1], "rb"))["rtl"]: print(f)' "$stage/cores/$id/core.toml")
 
+# the core's Verilog defines (core.toml defs), as Vivado gets them; NO_JTAG_DBG among them: the bench runs without the JTAG reads, and the
+# debug build (the same without NO_JTAG_DBG) runs beside it and carries the JTAG controls
+defs=()
+while IFS= read -r f; do [ -z "$f" ] || defs+=("-D$f"); done < <(python3 -I -c '
+import sys, tomllib
+print("\n".join(tomllib.load(open(sys.argv[1], "rb")).get("defs", "").replace(",", " ").split()))' "$stage/cores/$id/core.toml")
+dbgdefs=(); nojtag=0
+for f in "${defs[@]+"${defs[@]}"}"; do if [ "$f" = -DNO_JTAG_DBG ]; then nojtag=1; else dbgdefs+=("$f"); fi; done
+
 # the register offsets in the window 0x101A0000, from the core's TOML A
 python3 -I - "$ROOT/cores/$id/app/gateware.toml" > "$cache/regs.h" <<'PY'
 import sys, tomllib
@@ -42,6 +51,7 @@ print("#define FB_W %du\n#define FB_H %du" % (v["w"], v["h"]))' "$ROOT/cores/$id
 build() {   # build <obj dir> <layer2 file> <rtl files>
   local obj="$1" top="$2"; shift 2
   verilator --cc --exe --build -O3 --x-assign fast --x-initial fast -Wno-fatal -Wno-lint -Wno-style --top-module "layer2_$id" \
+    "${use[@]+"${use[@]}"}" \
     -Mdir "$obj" "$top" "$@" "$HERE/unisim.v" "$HERE/tb_l2.cpp" -CFLAGS "-O2 -I$cache" -j "$JOBS" > "$obj.log" 2>&1 \
     || { tail -20 "$obj.log"; echo "l2.sh: the bench does not build"; exit 2; }
 }
@@ -49,11 +59,27 @@ boot_args=()
 [ -n "$boot" ] && boot_args=(--boot "$boot")
 
 fails=0
+use=("${defs[@]+"${defs[@]}"}"); jarg=(); [ $nojtag = 0 ] || jarg=(--no-jtag)
 build "$cache/obj" "$stage/cores/$id/layer2_$id.v" "${rtl[@]}"
-if nice -n 15 "$cache/obj/Vlayer2_$id" --rom "$rom" "${boot_args[@]+"${boot_args[@]}"}" > "$cache/run.log" 2>&1; then
+if nice -n 15 "$cache/obj/Vlayer2_$id" --rom "$rom" "${jarg[@]+"${jarg[@]}"}" "${boot_args[@]+"${boot_args[@]}"}" > "$cache/run.log" 2>&1; then
   sed 's/^/  /' "$cache/run.log"; echo "pass l2 $id: the board top runs, draws and freezes"
 else
   sed 's/^/  /' "$cache/run.log"; echo "FAIL l2 $id"; fails=1
+fi
+
+if [ $nojtag = 1 ]; then
+  use=("${dbgdefs[@]+"${dbgdefs[@]}"}")
+  build "$cache/obj_jtag" "$stage/cores/$id/layer2_$id.v" "${rtl[@]}"
+  if nice -n 15 "$cache/obj_jtag/Vlayer2_$id" --rom "$rom" "${boot_args[@]+"${boot_args[@]}"}" > "$cache/run_jtag.log" 2>&1; then
+    echo "pass l2 $id: the debug build (without NO_JTAG_DBG) runs too and answers JTAG"
+  else
+    sed 's/^/  /' "$cache/run_jtag.log"; echo "FAIL l2 $id: the debug build (without NO_JTAG_DBG)"; fails=1
+  fi
+  if nice -n 15 "$cache/obj/Vlayer2_$id" --rom "$rom" "${boot_args[@]+"${boot_args[@]}"}" > "$cache/run_nojtag.log" 2>&1; then
+    echo "FAIL l2 $id (control no_jtag): the JTAG checks pass on the build with NO_JTAG_DBG"; fails=1
+  else
+    echo "pass l2 $id (control no_jtag): the JTAG checks fail on the build with NO_JTAG_DBG"
+  fi
 fi
 
 # a control: one staged file of the core with one change (sed expression), must fail
@@ -66,8 +92,10 @@ control() {   # control <name> <file of the core: layer2_<id>.v or rtl/...> <sed
   fi
   [ "$f" = "layer2_$id.v" ] && top="$d/layer2_$id.v"
   for r in "${rtl[@]}"; do if [ "$r" = "$stage/cores/$id/$f" ]; then files+=("$d/$(basename "$f")"); else files+=("$r"); fi; done
+  local ja=("${jarg[@]+"${jarg[@]}"}"); use=("${defs[@]+"${defs[@]}"}")
+  case "$1" in jtag_*) use=("${dbgdefs[@]+"${dbgdefs[@]}"}"); ja=() ;; esac
   build "$d/obj" "$top" "${files[@]}"
-  if nice -n 15 "$d/obj/Vlayer2_$id" --rom "$rom" "${boot_args[@]+"${boot_args[@]}"}" > "$d/run.log" 2>&1; then
+  if nice -n 15 "$d/obj/Vlayer2_$id" --rom "$rom" "${ja[@]+"${ja[@]}"}" "${boot_args[@]+"${boot_args[@]}"}" > "$d/run.log" 2>&1; then
     echo "FAIL l2 $id (control $1): $4 passes"; fails=1
   else
     echo "pass l2 $id (control $1): $4 fails ($(grep -c '^FAIL ' "$d/run.log") checks)"

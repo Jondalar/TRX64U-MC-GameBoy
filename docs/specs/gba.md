@@ -84,6 +84,10 @@ DSP. The pipeline is green to the pre-release `gba-fa4da3d5` (`gba.cor`). G1 and
 which, by the MultiCore builds' experience, a change can tip routing. G1 decided with Alex (2026-12-11): go; MultiCore has fuller
 cores that Vivado still routes.
 
+**No JTAG since 2026-12-22 (Alex):** the builds since filled 8,138-8,150 of 8,150 slices, and commit 0c536a2 (28,860 LUT after synthesis)
+did not place. `NO_JTAG_DBG` in `cores/gba/core.toml` takes the host's debug master and `rtl/trx_jrd.v` out, about 1,000 LUT; the
+window is then not readable with `trxdbg` on this core. Room is the limit of every later change here.
+
 Bench (`sim/run.sh`, the user's BIOS by `GBA_BIOS`, D7): jsmolka/gba-tests (MIT) on the board's path (`gba_mem` against a DDR2 model,
 `gba_video`, `gba_fbw`), the result line read from the frame buffer (rows of 480 bytes, as the host reads them) (`check_text.py`); `tests.expect` holds what each program gives.
 These programs stand in for "our ARM and Thumb test programs" of G5 (they test the same: conditions, branches, flags, shifts, data

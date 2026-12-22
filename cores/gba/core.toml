@@ -8,9 +8,11 @@ experimental = true                      # until the board test (spec G11)
 # the host's build switches (MultiCore's mono_env): TRX_FEATURES = the host blocks besides the core (uci, jtag, streams), TRX_DEFS = Verilog
 # defines for the whole design. NO_C64VIDEO: hdmi_out without the VIC path (vic_scaler) and the C64 freeze text (c64_text), which a
 # console never shows, as MultiCore's NES, SNES and A1200 builds (spec docs/specs/gba.md G1); the menu overlay stays. The network stays
-# in (no NO_NET).
-features     = "jtag"
-defs         = "NO_C64VIDEO"
+# in (no NO_NET). NO_JTAG_DBG (Alex, 2026-12-22): the design fills every slice (8,150 of 8,150) and Vivado could not place it with the debug
+# master (jtag_dbg.v and rtl/trx_jrd.v, about 1,000 LUT). It is a define because an empty `features` means the default, "jtag"
+# (tools/build_core.tcl). Without it here a debug build has the JTAG reads again, if it places.
+features     = ""
+defs         = "NO_C64VIDEO NO_JTAG_DBG"
 # the core's RTL besides layer2_gba.v, read in this order by build.tcl
 rtl          = ["rtl/ddt_regs.v", "rtl/ddt_clk_load.v", "rtl/trx_jrd.v", "rtl/gamebub_gba.sv", "rtl/gba_clk.v", "rtl/gba_regs.v", "rtl/gba_pad.v", "rtl/gba_bios.v", "rtl/gba_mem.v", "rtl/gba_aufifo.v", "rtl/gba_video.v", "rtl/gba_fbw.v"]
 icon         = "logo/icon.rgb565"
