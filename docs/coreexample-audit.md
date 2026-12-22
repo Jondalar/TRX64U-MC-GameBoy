@@ -129,7 +129,7 @@ Read in the registry's tree at `2a65fdb24316138cc145cf82806926863e7ccc28` (main,
 
 | Finding | State | Evidence |
 |---|---|---|
-| (new) | fixed here, board open | the first import's `blocks/host/bootrom_pkg.vhd` was the host's ROM (MultiCore #392, core-example `c1e2ec0`); both cores carried it up to v0.2.2 |
+| (new) | fixed here, board good 2026-12-22 | the first import's `blocks/host/bootrom_pkg.vhd` was the host's ROM (MultiCore #392, core-example `c1e2ec0`); both cores carried it up to v0.2.2 |
 | A18 | fixed | the workflows pin checkout v7.0.1, cache v6.1.0, upload-artifact v7.0.2, download-artifact v8.0.2 |
 | A31 | fixed | `cores/example/rtl/example_jrd.v`; its handshake (`f19f407`) is in both `trx_jrd.v` here |
 | A41 | fixed | `matrix.yml` uploads Vivado's logs with `if: always()`, the stage's log too; `ci/lane.sh` names the timeout |
