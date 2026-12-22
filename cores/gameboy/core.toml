@@ -3,7 +3,7 @@
 id           = "gameboy"
 name         = "Game Boy"                 # the .cor manifest's name; app/desc.toml [core] name is the same text
 short        = "GBOY"
-version      = "0.2.3"
+version      = "0.2.4"
 experimental = true                      # until the board test of T279.1 S6
 # the host's build switches (MultiCore's mono_env): TRX_FEATURES = the host blocks besides the core (uci, jtag, streams), TRX_DEFS = Verilog
 # defines for the whole design. The network stays in (no NO_NET).
