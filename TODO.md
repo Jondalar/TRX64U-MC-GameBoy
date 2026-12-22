@@ -5,7 +5,7 @@ One line per item; details in the specs and the history below.
 | # | Item | State |
 |---|---|---|
 | 0 | Example path end to end with both cores as `new_core.py` made them: GitHub pipeline, builder row, pre-release `.cor`, board | pipeline green, pre-releases out; board 2026-12-11: black (halt line), then noise (row stride), both fixed; `a1c486f5`: picture and sound good in both, GBA faults in rows 7, 8 |
-| 0.1 | Vivado host | builder (row 2026-12-10); `ephemeral` 2026-12-11/12: its first run hung after synthesis (audit A41), back on the builder (Alex) |
+| 0.1 | Vivado host | builder (row 2026-12-10); `ephemeral` 2026-12-11/12: its first run hung after synthesis (audit A41), back on the builder (Alex); `ephemeral` since 2026-12-22 with the organization's setup, first Vivado run there open |
 | 0.2 | CoreExample audit findings to upstream ([docs/coreexample-audit.md](docs/coreexample-audit.md)) | checked against v0.1.2: all fixed or stated except A6 (partly) and A18 (open); A28-A33 new (2026-12-11), A34-A39 new (2026-12-11), A43-A46 new (2026-12-14); v0.1.3 fixes A29, A32, A33 (merged); A28, A30, A31 open; SDK 0.6.4 fixes A39 (2026-12-16); A47 new (2026-12-17, MultiCore #395); A48 fixed by the registry pin `2a65fdb2` (v0.2.2 in the registry, 2026-12-21), A48 new (2026-12-17) |
 | 1 | `gameboy`: Game Bub vendored + generated, machine on an ideal memory (spec S1, S2, S6) | done 2026-12-10: acid2 pixel-exact, Mooneye baseline |
 | 2 | `gameboy`: cartridge in DDR2, mappers, picture, sound, input, saves, clock (S3-S10) | routed, S4-S9 pass on the bench (2026-12-11); S10 on the board |
@@ -183,3 +183,6 @@ not a fork: an owner cannot fork his own repository).
   build with JTAG beside it.
 - 2026-12-22: row 17: board test of `gameboy-954fcb32` / `gba-954fcb32` good (Alex: "klappt alles"); v0.2.3 released on his word.
 - 2026-12-22: v0.2.3 is out: run 51072006750 green, full releases `gameboy-v0.2.3` / `gba-v0.2.3`, registry PR #65 merged. `core.toml` 0.2.4 is the next.
+- 2026-12-22: the repository moved from `Jondalar/TRX64U-MC-GameBoy` to `trx64-mc/gameboy` (Alex), with its releases and tags; secrets and
+  variables come from the organization. Vivado host `ephemeral` as the organization's other cores. The bitstream keys are the same. The
+  registry entries name the old repository until the next release; GitHub forwards the links.

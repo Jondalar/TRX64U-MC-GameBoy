@@ -139,7 +139,7 @@ Read in the registry's tree at `2a65fdb24316138cc145cf82806926863e7ccc28` (main,
 
 | Step of the task | State |
 |---|---|
-| clone | done (`ba7af86`), then pushed as the public copy `Jondalar/TRX64U-MC-GameBoy`, `upstream` = CoreExample |
+| clone | done (`ba7af86`), then pushed as the public copy `Jondalar/TRX64U-MC-GameBoy` (since 2026-12-22 `trx64-mc/gameboy`), `upstream` = CoreExample |
 | `new_core.py` | done for `gameboy` (GBOY) and `gba` (GBAD); `cores` fixed by hand, the five documents written by hand (A9) |
 | lint | `ci/lint.sh tree`, `core:example`, `core:gameboy`, `core:gba`: green on macOS |
 | app, `.cor`, emulator round | run 48637301453 (`9ad969f`): lint 3x green, app of both cores green (1,364,788 bytes), core lanes red at `fetch` as `fork.md` says (no entry `gameboy-baf1921ab4562d8a`); emulator not reached |

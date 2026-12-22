@@ -1,8 +1,8 @@
-# Contributing to TRX64U-MC-GameBoy
+# Contributing to trx64-mc/gameboy
 
 - Open an issue first for anything larger than a fix, then a pull request against `main`.
 - A pull request runs lint, the app, the `.cor` (with a bitstream this repository has published) and the emulator round on GitHub's
-  runners. It never reaches the Vivado builder; a change of the gateware gets its bitstream after the merge.
+  runners. It never reaches the Vivado server; a change of the gateware gets its bitstream after the merge.
 - Change files of the two cores (`cores/gameboy/`, `cores/gba/`) and this repository's documents. A fix of a gateware block (`host/`,
   `cores/common/`, `vendor/`, `contract/`) or of the SDK belongs into [trx64-mc/sdk-foundation](https://github.com/trx64-mc/sdk-foundation);
   the files here are copies (`trx64.sources.toml` names the originals).

@@ -1,4 +1,4 @@
-# TRX64U-MC-GameBoy
+# Game Boy and Game Boy Advance
 
 Two cores for TRX64U MultiCore on the C64 Ultimate and the Ultimate 64 Elite II (XC7A50T):
 
@@ -19,7 +19,7 @@ No ROM, BIOS or cartridge image is in this repository or in a `.cor` it publishe
 ## Get it
 
 The pipeline publishes `<core>.cor` as the pre-release `<core>-<sha8>` of every push to `main`
-([releases](https://github.com/Jondalar/TRX64U-MC-GameBoy/releases)). Copy it to `cores/` on the USB stick or the SD card and start it
+([releases](https://github.com/trx64-mc/gameboy/releases)). Copy it to `cores/` on the USB stick or the SD card and start it
 from the MultiCore host menu. `manifest.json` and `SHA256SUMS` beside it give its SHA-256.
 
 ## Build

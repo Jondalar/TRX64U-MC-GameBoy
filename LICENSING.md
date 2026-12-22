@@ -1,4 +1,4 @@
-# Licensing of TRX64U-MC-GameBoy
+# Licensing of trx64-mc/gameboy
 
 This repository is licensed under the GNU General Public License version 3 ([LICENSE](LICENSE)), as TRX64U MultiCore and
 [Jondalar/TRX64U-MC-CoreExample](https://github.com/Jondalar/TRX64U-MC-CoreExample) are.

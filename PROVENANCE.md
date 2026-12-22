@@ -1,6 +1,6 @@
-# Provenance of TRX64U-MC-GameBoy
+# Provenance of trx64-mc/gameboy
 
-Where the files of [Jondalar/TRX64U-MC-GameBoy](https://github.com/Jondalar/TRX64U-MC-GameBoy) come from. Every source and licence is
+Where the files of [trx64-mc/gameboy](https://github.com/trx64-mc/gameboy) (until 2026-12-22 `Jondalar/TRX64U-MC-GameBoy`) come from. Every source and licence is
 named here; whoever objects to a file's use gets it removed.
 
 | Path | Source |
