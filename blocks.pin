@@ -1,0 +1,17 @@
+# The gateware building blocks this repository is built from (T334 D6): the foundation repository and the commit whose blocks/ the
+# per-core locks (cores/<id>/blocks.lock) name their files from. tools/blocks_pin.py fetches that commit's blocks/ into
+# build/foundation/<commit>/ (or $TRX_FOUNDATION_CACHE) and tools/build_core.sh stages the lock's files from there, each checked against
+# its sha256. Move the pin with `python3 -I tools/blocks_pin.py move <commit>`; it rewrites the locks' sha256 values and this commit.
+repository = "trx64-mc/sdk-foundation"
+commit = "78648da99f6e8b0e25b6c39fb44907f0d69470c9"
+
+# The folder names an override uses (cores/<id>/override/<name>/<path>) and the stage path of that folder: the stage has MultiCore's tree
+# shape, so the staged files keep their relative paths (../vendor/gideon/fpga, ../cores/common, ../tools/vivado_lib.tcl, mem/ovl_font8.mem).
+# `contract` is not an override folder: it is the stage path of the layer2 port list in every lock.
+[override_alias]
+host = "host"
+common = "cores/common"
+gideon = "vendor/gideon"
+icepi = "vendor/icepi"
+tools = "tools"
+contract = "contract"
