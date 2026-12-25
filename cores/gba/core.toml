@@ -3,7 +3,7 @@
 id           = "gba"
 name         = "Game Boy Advance"                 # the .cor manifest's name; app/desc.toml [core] name is the same text
 short        = "GBAD"
-version      = "0.2.4"
+version      = "0.3.0"
 experimental = true                      # until the board test (spec G11)
 # the host's build switches (MultiCore's mono_env): TRX_FEATURES = the host blocks besides the core (uci, jtag, streams), TRX_DEFS = Verilog
 # defines for the whole design. NO_C64VIDEO: hdmi_out without the VIC path (vic_scaler) and the C64 freeze text (c64_text), which a
