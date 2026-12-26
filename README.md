@@ -22,6 +22,10 @@ The pipeline publishes `<core>.cor` as the pre-release `<core>-<sha8>` of every 
 ([releases](https://github.com/trx64-mc/gameboy/releases)). Copy it to `cores/` on the USB stick or the SD card and start it
 from the MultiCore host menu. `manifest.json` and `SHA256SUMS` beside it give its SHA-256.
 
+## Issues
+
+Report problems with these cores in the [issues of TRX64U MultiCore](https://github.com/Jondalar/TRX64U-MultiCore/issues), not in this repository.
+
 ## Build
 
 [BUILD.md](BUILD.md).
